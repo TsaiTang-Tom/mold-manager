@@ -558,23 +558,28 @@ textarea {
 
 .mold-id-title {
   font-family: Consolas, Monaco, monospace;
-  font-size: 1.15rem;
+  font-size: 1.32rem;
   font-weight: 800;
   color: var(--text);
   word-break: break-all;
 }
 
 .mold-sub {
-  font-size: 0.92rem;
+  font-size: 1.08rem;
   color: #334155;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .mold-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mold-tags .badge {
+  font-size: 0.98rem;
+  padding: 4px 12px;
 }
 
 .mold-photo-pair {
@@ -659,10 +664,10 @@ textarea {
 }
 
 .scanned-chip-zone-label {
-  font-size: 0.82rem;
+  font-size: 0.98rem;
   font-weight: 700;
   color: #1e40af;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .scanned-chip-zone select {
@@ -700,14 +705,15 @@ textarea {
 
 .scanned-chip-code {
   font-family: Consolas, Monaco, monospace;
-  font-size: 1.05rem;
+  font-size: 1.28rem;
   font-weight: 800;
   color: #1e3a8a;
 }
 
 .scanned-chip-meta {
-  font-size: 0.84rem;
+  font-size: 1.02rem;
   color: #475569;
+  margin-top: 2px;
 }
 
 .photo-preview-box {
@@ -967,14 +973,15 @@ details summary {
 
 .todo-code {
   font-family: Consolas, Monaco, monospace;
-  font-size: 1.1rem;
+  font-size: 1.28rem;
   font-weight: 800;
 }
 
 .todo-meta {
-  font-size: 0.88rem;
+  font-size: 1.02rem;
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: 4px;
+  line-height: 1.5;
 }
 
 .todo-thumb {

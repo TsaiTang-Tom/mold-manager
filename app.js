@@ -1103,7 +1103,7 @@
     const slice = filtered.slice(0, state.searchVisibleCount);
     listEl.innerHTML = slice.map((m) => {
       const zone = m.current_zone || m.default_zone || "未填區域";
-      const weightText = m.weight ? `<span class="badge badge-weight">⚖️ ${escapeHtml(m.weight)} kg</span>` : "";
+      const weightText = m.weight ? `<span class="badge badge-weight">${escapeHtml(m.weight)} kg</span>` : "";
       const safeId = escapeHtml(m.mold_id).replace(/'/g, "\\'");
       // 嚴格只讀取獨立的上下模照片，不顯示歸位定位照 latest_photo_*
       const upperSrc = m.upper_photo_local || m.upper_photo_url || "";
@@ -1124,7 +1124,7 @@
               <div class="mold-id-title">${escapeHtml(m.mold_id)}</div>
               <div class="mold-sub">${escapeHtml(m.client_name || "未填客戶")}${m.part_name ? " · " + escapeHtml(m.part_name) : ""}</div>
               <div class="mold-tags">
-                <span class="badge badge-zone">📍 ${escapeHtml(zone)}</span>
+                <span class="badge badge-zone">${escapeHtml(zone)}</span>
                 ${weightText}
               </div>
             </div>
@@ -2022,7 +2022,7 @@
         ? `<img class="todo-thumb" src="${escapeHtml(t.photo)}" alt="${escapeHtml(t.code)}" onclick="openLightbox('${escapeHtml(t.photo).replace(/'/g, "\\'")}', '${escapeHtml(t.code)}（${escapeHtml(t.zone)}）')" />`
         : "";
       const noteHtml = t.note ? `<div class="mold-note" style="margin-top:4px;">📝 ${escapeHtml(t.note)}</div>` : "";
-      const weightPart = t.weight ? ` ｜ ⚖️ ${escapeHtml(t.weight)} kg` : "";
+      const weightPart = t.weight ? ` ｜ ${escapeHtml(t.weight)} kg` : "";
       return `
         <div class="todo-item ${t.done ? "todo-done" : ""}">
           <div class="todo-left">
