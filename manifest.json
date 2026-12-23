@@ -1,0 +1,19 @@
+{
+  "name": "廠內木模定位與管理系統",
+  "short_name": "木模管理",
+  "description": "鑄造廠無固定料架、支援離線掃碼歸位、找木模與派工單紅框料號掃描的輕量 PWA 系統",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f9",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

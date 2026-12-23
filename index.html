@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1d4ed8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>廠內木模定位與管理系統</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+
+  <!-- 離線可快取套件：Tesseract.js (紅框 OCR)、html5-qrcode (QR 連掃)、SheetJS (Excel 增量匯入) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+
+  <!-- 本機核心模組 -->
+  <script src="./default-molds.js" defer></script>
+  <script src="./db.js" defer></script>
+  <script src="./ocr-scanner.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body class="role-viewer">
+  <!-- 頂部常駐狀態列 -->
+  <header class="top-status-bar">
+    <div class="top-left">
+      <span id="netPill" class="net-pill">🟢 線上</span>
+      <span id="modePill" class="mode-pill">本機模式</span>
+    </div>
+    <div class="top-right">
+      <button type="button" id="pendingSyncBtn" class="pending-btn" onclick="handleTopSyncClick()">
+        待上傳：0 筆
+      </button>
+      <button type="button" id="settingsBtn" class="icon-btn" title="連線與通行碼設定" onclick="openSettingsModal()">⚙️</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== 分頁 1：歸位登記 ==================== -->
+    <section id="tab-checkin" class="tab-panel" aria-label="歸位登記">
+      <div class="card">
+        <div class="card-title">1. 掃描木模並個別選擇放回位置</div>
+
+        <button type="button" id="openQrBtn" class="btn btn-primary btn-block btn-camera-main" onclick="openQrScanner()">
+          📷 開啟 QR Code 連掃
+        </button>
+
+        <div class="row-flex" style="margin-top: 10px;">
+          <input type="text" id="checkinManualInput" class="grow" placeholder="或手動輸入模號（如 R5DNS0001A）" />
+          <button type="button" class="btn btn-outline btn-sm" onclick="addManualCheckinMold()">＋ 加入</button>
+        </div>
+
+        <div id="scannedMoldsList" class="scanned-chip-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">2. 拍攝放回半景照與暫存</div>
+
+        <div class="field-group" style="margin-bottom: 0;">
+          <label for="checkinPhotoInput" class="btn btn-outline btn-block" style="border-style: dashed; border-color: var(--primary); color: var(--primary);">
+            📸 拍攝／選取放回半景照
+          </label>
+          <input type="file" id="checkinPhotoInput" accept="image/*" capture="environment" />
+
+          <div id="checkinPhotoPreviewBox" class="photo-preview-box">
+            <img id="checkinPhotoThumb" alt="歸位照片預覽" onclick="openLightbox(this.src, '歸位現場半景照')" />
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:700; font-size:0.92rem;">已壓縮就緒</div>
+              <div id="checkinPhotoInfo" class="hint" style="margin-top:2px;"></div>
+            </div>
+            <button type="button" class="btn btn-danger-outline btn-sm" onclick="clearCheckinPhoto()">移除</button>
+          </div>
+        </div>
+
+        <button type="button" id="saveCheckinBtn" class="btn btn-success btn-block" style="margin-top: 14px; min-height: 54px; font-size: 1.08rem;" onclick="saveOfflineCheckIn()">
+          💾 暫存至手機（離線可用）
+        </button>
+        <div id="checkinStatusBar" class="status-bar"></div>
+
+        <!-- 機密廠房配置圖：僅於輸入密碼驗證登入後從私人 Google Drive 載入並快取於手機 -->
+        <div id="zoneMapBox" class="zone-map-box" style="display:none;">
+          <div class="zone-map-caption">🗺️ 廠房區域與柱號配置示意圖（點圖放大）</div>
+          <img
+            id="zoneMapImg"
+            src=""
+            alt="廠房區域與柱號配置示意圖"
+            class="zone-map-img"
+            onclick="openLightbox(this.src, '廠房區域與柱號配置示意圖')"
+          />
+        </div>
+      </div>
+
+      <!-- 離線待上傳佇列 -->
+      <div class="card" id="pendingQueueCard" style="display:none;">
+        <div class="card-title">
+          <span>📤 待上傳佇列（<span id="pendingQueueCount">0</span> 筆）</span>
+          <button type="button" id="syncNowBtn" class="btn btn-warn btn-sm" onclick="syncPendingCheckIns()">
+            ☁️ 同步上傳
+          </button>
+        </div>
+        <div id="pendingQueueList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 分頁 2：找木模（完整保留既有紅框 OCR 派工單掃描與待找清單） ==================== -->
+    <section id="tab-todo" class="tab-panel active" aria-label="找木模">
+      <!-- 1. 檢視木模清冊（唯讀四欄對齊表格，直接即時抓取「木模資料」，排序：客戶名稱｜料號｜重量｜固定區域） -->
+      <div class="card">
+        <details id="masterDetails">
+          <summary>
+            <span id="masterSummaryTitle">檢視木模清冊</span>（目前共 <span id="masterCount">0</span> 筆）<span class="master-date-tag">載入日期：<span id="masterDate">2026-12-23</span></span>
+          </summary>
+
+          <div id="masterViewerSection" style="margin-top: 10px;">
+            <input type="text" id="viewerMasterFilter" placeholder="🔎 快速篩選清冊（客戶、料號、重量或區域）" />
+            <div class="master-grid-wrap">
+              <div class="master-grid-head" role="row">
+                <span>客戶名稱</span>
+                <span>料號</span>
+                <span class="mg-head-right">重量(kg)</span>
+                <span>固定區域</span>
+              </div>
+              <div id="viewerMasterList"></div>
+            </div>
+            <button type="button" id="viewerMasterMoreBtn" class="btn btn-outline btn-sm btn-block" style="display:none; margin-top:8px;" onclick="loadMoreViewerMaster()">
+              顯示更多清冊
+            </button>
+            <div class="readonly-notice viewer-only">
+              🔒 唯讀清冊：資料即時同步自「📁 木模資料」（僅管理者可維護或上傳資料）。
+            </div>
+            <div class="readonly-notice admin-only master-admin-link-bar">
+              <span>📋 資料即時同步自「📁 木模資料」，新增、上傳或修改請至木模資料頁。</span>
+              <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('molds')">前往維護</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 2. 既有極簡純 OCR 紅框拍照掃描區 -->
+      <div class="card">
+        <div class="card-title">步驟 1：拍照掃描料號</div>
+        <button type="button" id="openCameraBtn" class="btn btn-primary btn-block btn-camera-main" onclick="openOcrCamera()">
+          📷 開啟紅框鏡頭拍照
+        </button>
+        <div id="statusBar" class="status-bar"></div>
+      </div>
+
+      <!-- 3. 辨識結果確認區 -->
+      <div class="card" id="resultCard" style="display:none;">
+        <div class="card-title">
+          <span>步驟 2：確認辨識結果</span>
+          <button type="button" id="addAllBtn" class="btn btn-success btn-sm" onclick="addAllMatches()" style="display:none;">全部加入清單</button>
+        </div>
+        <div id="resultList"></div>
+        <details style="margin-top:8px;">
+          <summary style="font-size:0.85rem; color:#64748b;">查看原始讀出的文字與前處理圖（除錯用）</summary>
+          <div id="debugPreviewWrap" class="debug-preview-wrap">
+            <div class="hint" style="margin:0 0 6px; text-align:left;">OCR 實際判讀的黑白去線畫面：</div>
+            <canvas id="ocrDebugCanvas"></canvas>
+          </div>
+          <div id="rawTextOutput" class="raw-box"></div>
+        </details>
+      </div>
+
+      <!-- 4. 待找木模清單（含離線快取定位照片與打勾領模） -->
+      <div class="card">
+        <div class="card-title">
+          <span>📋 待找木模清單（<span id="todoCount">0</span>）</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyTodoText()">複製清單</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" onclick="clearTodos()">清空</button>
+          </div>
+        </div>
+
+        <div id="todoList"></div>
+
+        <div class="row-flex" style="margin-top: 10px;">
+          <input type="text" id="manualCodeInput" class="grow" placeholder="手動輸入料號比對加入（如 R5DNS0001A）" />
+          <button type="button" class="btn btn-outline btn-sm" onclick="manualTodoLookup()">比對加入</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 分頁 3：木模資料（統一維護中心＋各料號獨立上模／下模照片圖鑑） ==================== -->
+    <section id="tab-molds" class="tab-panel" aria-label="木模資料">
+      <!-- 👑 管理者專用：上傳新資料、追加料號／補齊重量、手動新增單筆與匯出備份 -->
+      <div class="card admin-only" id="moldAdminMaintainCard">
+        <details id="moldMaintainDetails">
+          <summary>
+            ⚙️ 維護與上傳木模資料<span class="role-chip-admin">👑 管理者</span>
+          </summary>
+
+          <div class="master-section">
+            <div class="master-section-title">➕ 上傳新資料（追加新料號並自動從 ERP H 欄補齊重量）</div>
+            <label for="masterFileInput" class="import-file-btn">
+              📂 選擇 ERP Excel (.xlsx / .xls) 或備份檔上傳
+            </label>
+            <input type="file" id="masterFileInput" accept=".xlsx,.xls,.csv,.txt" />
+            <div class="toolbar">
+              <button type="button" class="btn btn-primary btn-sm" onclick="openEditMoldModal('')">＋ 新增單筆</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="exportMasterCsv()">📤 匯出 Excel (.xlsx)</button>
+            </div>
+            <div id="importStatus" class="import-status"></div>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>📁 木模資料</span>
+          <button type="button" id="catalogRefreshBtn" class="btn btn-outline btn-sm" onclick="syncMoldsFromCloud(false)">
+            🔄 更新資料
+          </button>
+        </div>
+
+        <div class="field-group row-flex">
+          <input type="text" id="searchKeyword" class="grow" placeholder="搜尋模號、客戶、品名、重量或區域（如 R5DNS、C1-67）" />
+          <button type="button" id="catalogQrBtn" class="btn btn-primary btn-sm" style="white-space:nowrap; min-height:46px;" onclick="openQrScanner('catalog')">
+            📷 掃描 QR
+          </button>
+        </div>
+
+        <div class="grid-2">
+          <select id="filterClient" aria-label="客戶篩選">
+            <option value="">全部客戶</option>
+          </select>
+          <select id="filterZone" aria-label="區域篩選">
+            <option value="">全部區域</option>
+          </select>
+        </div>
+
+        <!-- 觀看者唯讀提示列（點按鈕輸入圖檔維護密碼即可解鎖上傳上下模照片） -->
+        <div id="photoLockedBanner" class="photo-lock-bar photo-locked-only">
+          <span>🔒 目前僅供觀看上下模照片</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="openSettingsModal(false)">🔑 解鎖上傳</button>
+        </div>
+
+        <div id="moldPhotoStatusBar" class="status-bar"></div>
+        <input type="file" id="moldPartPhotoInput" accept="image/*" capture="environment" style="display:none;" />
+      </div>
+
+      <div class="search-meta">
+        <span id="searchCountLabel">載入中...</span>
+        <span id="lastSyncLabel"></span>
+      </div>
+
+      <div id="moldSearchList"></div>
+      <button type="button" id="loadMoreBtn" class="btn btn-outline btn-block" style="display:none; margin-bottom: 12px;" onclick="loadMoreMoldCatalog()">
+        顯示更多木模
+      </button>
+    </section>
+  </main>
+
+  <!-- 底部極簡三大按鈕導覽 -->
+  <nav class="bottom-nav" aria-label="主要功能導覽">
+    <button type="button" class="nav-btn active" data-tab="todo" onclick="switchTab('todo')">
+      <span class="nav-icon">🔍</span>
+      <span>找木模</span>
+      <span id="navTodoBadge" class="nav-badge">0</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="checkin" onclick="switchTab('checkin')">
+      <span class="nav-icon">📷</span>
+      <span>歸位登記</span>
+      <span id="navPendingBadge" class="nav-badge">0</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="molds" onclick="switchTab('molds')">
+      <span class="nav-icon">📁</span>
+      <span>木模資料</span>
+    </button>
+  </nav>
+
+  <!-- 全螢幕即時紅框 OCR 取景視窗（完整保留既有主題程式） -->
+  <div id="cameraModal" class="camera-modal" aria-hidden="true">
+    <div class="camera-topbar">
+      <span class="camera-tip">將「產品代號」正下方料號對準紅框</span>
+      <button type="button" class="camera-close-btn" onclick="closeOcrCamera()">✕ 關閉</button>
+    </div>
+    <div class="camera-stage">
+      <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="camera-overlay">
+        <div id="cameraGuideBox" class="camera-guide-box">
+          <div class="camera-guide-label">產品代號 ⬇</div>
+        </div>
+      </div>
+    </div>
+    <div class="camera-bottombar">
+      <button type="button" id="captureBtn" class="camera-shutter-btn" onclick="captureOcrFromCamera()">
+        📸 拍照並辨識
+      </button>
+    </div>
+  </div>
+
+  <!-- QR Code 掃描視窗（支援歸位連掃與木模資料單筆查詢） -->
+  <div id="qrModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="card-title">
+        <span id="qrModalTitle">📷 鋁牌 QR Code 連掃</span>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeQrScanner()">完成關閉</button>
+      </div>
+      <div id="qrReaderBox" class="qr-reader-box"></div>
+      <div id="qrToast" class="qr-toast">將鏡頭對準木模側面鋁牌 QR Code（可連續掃多塊）</div>
+      <button type="button" id="qrDoneBtn" class="btn btn-primary btn-block" onclick="closeQrScanner()">
+        ✓ 掃描完成（目前已掃 <span id="qrScannedCount">0</span> 塊）
+      </button>
+    </div>
+  </div>
+
+  <!-- Passcode 驗證與雲端連線設定視窗 -->
+  <div id="authModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="card-title">
+        <span>🔐 廠內木模系統設定</span>
+        <button type="button" id="closeSettingsBtn" class="btn btn-outline btn-sm" style="display:none;" onclick="closeSettingsModal()">關閉</button>
+      </div>
+      <p class="hint" style="margin-top:0; margin-bottom:12px;">
+        <b>三級密碼權限：</b><br>
+        • 一般現場通行碼：觀看者唯讀<br>
+        • 圖檔維護密碼：可上傳／更換上下模照片<br>
+        • 管理者密碼：木模資料維護與上傳＋上下模照片全權限
+      </p>
+
+      <div class="field-group">
+        <label class="field-label" for="cfgPasscode">通行碼／圖檔／管理密碼</label>
+        <input type="password" id="cfgPasscode" placeholder="請輸入廠內密碼" />
+      </div>
+
+      <details style="margin-bottom: 12px;">
+        <summary style="font-size: 0.85rem; color: var(--muted);">進階：雲端伺服器網址（已預設，現場免填）</summary>
+        <div class="field-group" style="margin-top: 8px; margin-bottom: 0;">
+          <label class="field-label" for="cfgGasUrl">Google Apps Script 網頁應用程式網址</label>
+          <input type="url" id="cfgGasUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+      </details>
+
+      <div id="authStatusBar" class="status-bar" style="margin-bottom: 10px;"></div>
+
+      <button type="button" id="verifyCloudBtn" class="btn btn-primary btn-block" onclick="verifyAndConnectCloud()">
+        🔐 驗證密碼並連線同步
+      </button>
+      <button type="button" id="refreshCloudBtn" class="btn btn-outline btn-block" style="margin-top: 8px; display:none;" onclick="syncMoldsFromCloud(false)">
+        🔄 立即從雲端更新木模清冊
+      </button>
+      <button type="button" id="useLocalModeBtn" class="btn btn-outline btn-block" style="margin-top: 8px;" onclick="enterLocalViewerMode()">
+        👤 現場人員進入（本機唯讀模式）
+      </button>
+      <button type="button" id="unlockLocalPhotoBtn" class="btn btn-outline btn-block photo-locked-only" style="margin-top: 8px; border-color: #0284c7; color: #0369a1;" onclick="enterLocalPhotoEditorMode()">
+        📸 本機圖檔維護解鎖（上傳上下模照片）
+      </button>
+      <button type="button" id="unlockLocalAdminBtn" class="btn btn-outline btn-block viewer-only" style="margin-top: 8px; border-color: #f59e0b; color: #92400e;" onclick="enterLocalAdminMode()">
+        👑 本機管理者解鎖（維護木模資料＋照片）
+      </button>
+      <button type="button" id="switchViewerBtn" class="btn btn-danger-outline btn-block elevated-only" style="margin-top: 8px;" onclick="lockToViewerMode()">
+        🔒 切回觀看者唯讀介面
+      </button>
+    </div>
+  </div>
+
+  <!-- 管理者編輯／新增單筆木模資料彈窗 -->
+  <div id="editMoldModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal-sheet">
+      <div class="card-title">
+        <span id="editMoldModalTitle">✏️ 編輯木模資料</span>
+        <button type="button" class="btn btn-outline btn-sm" onclick="closeEditMoldModal()">關閉</button>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="editMoldId">料號（必填）</label>
+        <input type="text" id="editMoldId" placeholder="例：R5DNS0001A" />
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="editMoldClient">客戶名稱</label>
+        <input type="text" id="editMoldClient" placeholder="例：客戶A" />
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="editMoldPart">品名（選填）</label>
+        <input type="text" id="editMoldPart" placeholder="例：範例品名" />
+      </div>
+      <div class="grid-2">
+        <div class="field-group">
+          <label class="field-label" for="editMoldWeight">重量 (kg)</label>
+          <input type="text" id="editMoldWeight" inputmode="decimal" placeholder="例：99.6" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="editMoldZone">固定區域</label>
+          <input type="text" id="editMoldZone" placeholder="例：C1-67" />
+        </div>
+      </div>
+
+      <div id="editMoldStatusBar" class="status-bar" style="margin-bottom: 10px;"></div>
+
+      <div class="row-flex">
+        <button type="button" class="btn btn-outline grow" onclick="closeEditMoldModal()">取消</button>
+        <button type="button" id="saveMoldEditBtn" class="btn btn-primary grow" onclick="saveMoldModalEdit()">💾 儲存資料</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全螢幕雙指縮放照片檢視器 -->
+  <div id="photoLightbox" class="lightbox" aria-hidden="true">
+    <div class="lightbox-bar">
+      <span id="lightboxTitle" style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">木模照片</span>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="camera-close-btn" onclick="resetLightboxZoom()">1x 還原</button>
+        <button type="button" class="camera-close-btn" onclick="closeLightbox()">✕ 關閉</button>
+      </div>
+    </div>
+    <div id="lightboxStage" class="lightbox-stage">
+      <img id="lightboxImg" alt="放大木模照片" />
+    </div>
+  </div>
+</body>
+</html>

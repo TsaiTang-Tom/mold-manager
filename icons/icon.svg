@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1d4ed8"/>
+  <rect x="72" y="72" width="368" height="368" rx="44" fill="#ffffff" fill-opacity="0.14"/>
+  <!-- 紅框定位角標 -->
+  <path d="M112 172 V112 H172 M340 112 H400 V172 M400 340 V400 H340 M172 400 H112 V340"
+        fill="none" stroke="#f87171" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 木模立體箱圖示 -->
+  <path d="M256 154 L352 206 V314 L256 366 L160 314 V206 Z" fill="#fef3c7" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M256 154 V366 M160 206 L256 258 L352 206" fill="none" stroke="#b45309" stroke-width="14" stroke-linejoin="round"/>
+</svg>
