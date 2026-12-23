@@ -41,7 +41,7 @@
     <!-- ==================== 分頁 1：歸位登記 ==================== -->
     <section id="tab-checkin" class="tab-panel" aria-label="歸位登記">
       <div class="card">
-        <div class="card-title">1. 掃描木模並個別選擇放回位置</div>
+        <div class="card-title">1. 掃描木模（各筆獨立選位置、拍照與存檔）</div>
 
         <button type="button" id="openQrBtn" class="btn btn-primary btn-block btn-camera-main" onclick="openQrScanner()">
           📷 開啟 QR Code 連掃
@@ -53,29 +53,12 @@
         </div>
 
         <div id="scannedMoldsList" class="scanned-chip-list"></div>
+        <input type="file" id="checkinPhotoInput" accept="image/*" capture="environment" />
       </div>
 
       <div class="card">
-        <div class="card-title">2. 拍攝放回半景照與暫存</div>
-
-        <div class="field-group" style="margin-bottom: 0;">
-          <label for="checkinPhotoInput" class="btn btn-outline btn-block" style="border-style: dashed; border-color: var(--primary); color: var(--primary);">
-            📸 拍攝／選取放回半景照
-          </label>
-          <input type="file" id="checkinPhotoInput" accept="image/*" capture="environment" />
-
-          <div id="checkinPhotoPreviewBox" class="photo-preview-box">
-            <img id="checkinPhotoThumb" alt="歸位照片預覽" onclick="openLightbox(this.src, '歸位現場半景照')" />
-            <div style="flex:1; min-width:0;">
-              <div style="font-weight:700; font-size:0.92rem;">已壓縮就緒</div>
-              <div id="checkinPhotoInfo" class="hint" style="margin-top:2px;"></div>
-            </div>
-            <button type="button" class="btn btn-danger-outline btn-sm" onclick="clearCheckinPhoto()">移除</button>
-          </div>
-        </div>
-
-        <button type="button" id="saveCheckinBtn" class="btn btn-success btn-block" style="margin-top: 14px; min-height: 54px; font-size: 1.08rem;" onclick="saveOfflineCheckIn()">
-          💾 暫存至手機（離線可用）
+        <button type="button" id="saveCheckinBtn" class="btn btn-success btn-block" style="min-height: 54px; font-size: 1.08rem;" onclick="saveOfflineCheckIn()">
+          💾 全部暫存至手機（離線可用）
         </button>
         <div id="checkinStatusBar" class="status-bar"></div>
 

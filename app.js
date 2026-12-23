@@ -40,8 +40,7 @@
     activePhotoUploadTarget: null, // { moldId, partType: "upper"|"lower" }
     // 歸位登記暫存表單狀態
     scannedMolds: [],
-    checkinPhotoBase64: "",
-    checkinPhotoSizeKB: 0,
+    activeCheckinPhotoIdx: -1,
     isSyncing: false,
     // 相機與 QR 狀態
     ocrCameraStream: null,
@@ -588,7 +587,9 @@
       client_name: found ? (found.client_name || "未填客戶") : "新模號（待自動建檔）",
       default_zone: found ? (found.current_zone || found.default_zone || "") : "",
       zone_area: "",
-      zone_pillar: ""
+      zone_pillar: "",
+      photo_base64: "",
+      photo_info: ""
     };
     state.scannedMolds.push(entry);
     renderScannedMolds();
@@ -623,7 +624,7 @@
     const el = document.getElementById("scannedMoldsList");
     document.getElementById("qrScannedCount").textContent = state.scannedMolds.length;
     if (state.scannedMolds.length === 0) {
-      el.innerHTML = `<div class="hint" style="text-align:center; padding:6px 0;">尚未掃描或加入木模（每掃入一筆可獨立選擇放回區域與柱號）</div>`;
+      el.innerHTML = `<div class="hint" style="text-align:center; padding:6px 0;">尚未掃描或加入木模（每掃入一筆可獨立選位置、拍照並存檔）</div>`;
       return;
     }
     el.innerHTML = state.scannedMolds.map((m, idx) => {
@@ -632,6 +633,19 @@
         state.zones.map((z) => `<option value="${escapeHtml(z)}"${m.zone_area === z ? " selected" : ""}>${escapeHtml(z)}</option>`).join("");
       const pillarOptions = `<option value="">柱號（選填）</option>` +
         PILLAR_OPTIONS.map((p) => `<option value="${p}"${m.zone_pillar === p ? " selected" : ""}>${p}</option>`).join("");
+      const safeId = escapeHtml(m.mold_id).replace(/'/g, "\\'");
+      const photoHtml = m.photo_base64
+        ? `
+          <div class="scanned-chip-photo-row">
+            <img class="scanned-chip-thumb" src="${escapeHtml(m.photo_base64)}" alt="${escapeHtml(m.mold_id)} 放回照" onclick="openLightbox('${escapeHtml(m.photo_base64).replace(/'/g, "\\'")}', '${safeId} — 放回半景照')" />
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:700; font-size:0.86rem; color:#15803d;">✅ 已拍好放回照</div>
+              <div class="hint" style="margin-top:2px; font-size:0.78rem;">${escapeHtml(m.photo_info || "已壓縮就緒")}</div>
+            </div>
+            <button type="button" class="btn btn-danger-outline btn-sm" onclick="clearScannedMoldPhoto(${idx})">刪照</button>
+          </div>
+        `
+        : "";
 
       return `
         <div class="scanned-chip" data-idx="${idx}">
@@ -648,6 +662,15 @@
               <select aria-label="選擇區域" onchange="updateScannedMoldZone(${idx}, 'area', this.value)">${areaOptions}</select>
               <select aria-label="選擇柱號" onchange="updateScannedMoldZone(${idx}, 'pillar', this.value)">${pillarOptions}</select>
             </div>
+          </div>
+          ${photoHtml}
+          <div class="scanned-chip-actions">
+            <button type="button" class="btn btn-outline btn-sm" style="border-color: var(--primary); color: var(--primary);" onclick="triggerScannedMoldPhoto(${idx})">
+              📸 ${m.photo_base64 ? "重拍放回照" : "拍攝放回照"}
+            </button>
+            <button type="button" class="btn btn-success btn-sm" onclick="saveSingleCheckIn(${idx})">
+              💾 暫存這筆
+            </button>
           </div>
         </div>
       `;
@@ -796,46 +819,49 @@
     return { dataUrl: out, sizeKB, width: w, height: h };
   }
 
+  window.triggerScannedMoldPhoto = function (idx) {
+    if (!state.scannedMolds[idx]) return;
+    state.activeCheckinPhotoIdx = idx;
+    const input = document.getElementById("checkinPhotoInput");
+    input.value = "";
+    input.click();
+  };
+
+  window.clearScannedMoldPhoto = function (idx) {
+    const item = state.scannedMolds[idx];
+    if (!item) return;
+    item.photo_base64 = "";
+    item.photo_info = "";
+    renderScannedMolds();
+  };
+
   async function handleCheckinPhotoSelected(e) {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
+    const idx = state.activeCheckinPhotoIdx;
+    e.target.value = "";
+    state.activeCheckinPhotoIdx = -1;
+    if (!file || idx < 0 || !state.scannedMolds[idx]) return;
     try {
       const compressed = await compressImageFile(file);
-      state.checkinPhotoBase64 = compressed.dataUrl;
-      state.checkinPhotoSizeKB = compressed.sizeKB;
-      document.getElementById("checkinPhotoThumb").src = compressed.dataUrl;
-      document.getElementById("checkinPhotoInfo").textContent = `${compressed.width}×${compressed.height} · 約 ${compressed.sizeKB} KB`;
-      document.getElementById("checkinPhotoPreviewBox").classList.add("show");
+      state.scannedMolds[idx].photo_base64 = compressed.dataUrl;
+      state.scannedMolds[idx].photo_info = `${compressed.width}×${compressed.height} · 約 ${compressed.sizeKB} KB`;
+      renderScannedMolds();
+      hideBar("checkinStatusBar");
     } catch (err) {
       showBar("checkinStatusBar", "照片壓縮失敗：" + (err.message || err), true);
     }
-    e.target.value = "";
   }
 
-  window.clearCheckinPhoto = function () {
-    state.checkinPhotoBase64 = "";
-    state.checkinPhotoSizeKB = 0;
-    document.getElementById("checkinPhotoPreviewBox").classList.remove("show");
-    document.getElementById("checkinPhotoThumb").src = "";
-  };
-
-  window.saveOfflineCheckIn = async function () {
-    if (state.scannedMolds.length === 0) {
-      showBar("checkinStatusBar", "請先掃描或手動輸入至少 1 塊木模編號。", true);
-      return;
-    }
-
+  async function persistCheckInEntries(entries) {
     const status = "在庫";
     const actionTime = formatTimestamp();
     const baseTs = Date.now();
-    const savedCount = state.scannedMolds.length;
-    const sharedPhoto = state.checkinPhotoBase64 || "";
 
-    // 每筆料號各自獨立產生一筆歸位紀錄（保留各自選擇的放回位置）
-    for (let i = 0; i < state.scannedMolds.length; i++) {
-      const m = state.scannedMolds[i];
+    for (let i = 0; i < entries.length; i++) {
+      const m = entries[i];
       const composedZone = composeZonePair(m.zone_area, m.zone_pillar);
       const logId = `LOG-${baseTs}-${i}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const photoData = m.photo_base64 || "";
 
       const record = {
         log_id: logId,
@@ -845,14 +871,14 @@
         status: status,
         note: "",
         operator: "",
-        photo_base64: sharedPhoto,
+        photo_base64: photoData,
         created_at: baseTs + i
       };
 
       // 1. 寫入離線佇列 IndexedDB
       await MoldDB.addPendingCheckIn(record);
 
-      // 2. 立即樂觀更新本機 Molds 主檔（只更新該料號各自的新位置與定位照，不碰獨立上下模照片）
+      // 2. 立即樂觀更新本機 Molds 主檔（只更新該料號各自的新位置與定位照，絕不碰獨立上下模照片）
       const existing = await MoldDB.getMold(m.mold_id);
       const nextZone = composedZone || (existing ? (existing.current_zone || existing.default_zone) : "");
       await MoldDB.putMold({
@@ -865,7 +891,7 @@
         current_zone: nextZone,
         status: status,
         latest_photo_url: existing ? existing.latest_photo_url : "",
-        latest_photo_local: sharedPhoto || (existing ? existing.latest_photo_local : ""),
+        latest_photo_local: photoData || (existing ? existing.latest_photo_local : ""),
         last_updated: actionTime,
         last_note: existing ? existing.last_note : ""
       });
@@ -874,13 +900,33 @@
     state.molds = await MoldDB.getAllMolds();
     state.masterIndex = MoldOCR.buildMasterIndex(state.molds);
     state.pendingCheckIns = await MoldDB.getAllPendingCheckIns();
+  }
 
-    // 清空表單準備下一批
-    state.scannedMolds = [];
-    clearCheckinPhoto();
+  window.saveSingleCheckIn = async function (idx) {
+    const item = state.scannedMolds[idx];
+    if (!item) return;
+    await persistCheckInEntries([item]);
+    state.scannedMolds.splice(idx, 1);
     renderAll();
 
-    showBar("checkinStatusBar", `✅ 已暫存 ${savedCount} 筆木模獨立歸位紀錄至手機！${isCloudReady() && navigator.onLine ? " 正在背景自動同步至雲端..." : " 待連網後可一鍵同步上傳。"}`, false);
+    showBar("checkinStatusBar", `✅ 已暫存「${item.mold_id}」歸位紀錄！${isCloudReady() && navigator.onLine ? " 正在背景自動同步至雲端..." : " 待連網後可一鍵同步上傳。"}`, false);
+    if (isCloudReady() && navigator.onLine) {
+      syncPendingCheckIns(true);
+    }
+  };
+
+  window.saveOfflineCheckIn = async function () {
+    if (state.scannedMolds.length === 0) {
+      showBar("checkinStatusBar", "請先掃描或手動輸入至少 1 塊木模編號。", true);
+      return;
+    }
+
+    const entries = [...state.scannedMolds];
+    await persistCheckInEntries(entries);
+    state.scannedMolds = [];
+    renderAll();
+
+    showBar("checkinStatusBar", `✅ 已暫存 ${entries.length} 筆木模獨立歸位紀錄至手機！${isCloudReady() && navigator.onLine ? " 正在背景自動同步至雲端..." : " 待連網後可一鍵同步上傳。"}`, false);
 
     if (isCloudReady() && navigator.onLine) {
       syncPendingCheckIns(true);
