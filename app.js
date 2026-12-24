@@ -2588,17 +2588,6 @@
     showBar("todoVerifyStatusBar", `✅ 已由管理者強制清空 ${unverifiedCount} 筆未驗證項目。`, false);
   };
 
-  window.copyTodoText = function () {
-    if (state.todos.length === 0) return alert("目前清單是空的。");
-    const text = "【待找木模清單】\n" + state.todos.map((t) =>
-      `${t.verified ? "✅" : "⬜"} ${t.code}｜${t.customer}${t.weight ? "｜" + t.weight + " kg" : ""}｜${t.zone}${t.note ? "（" + t.note + "）" : ""}`
-    ).join("\n");
-    navigator.clipboard.writeText(text).then(
-      () => alert("已複製清單文字，可直接貼到 LINE！"),
-      () => prompt("請手動複製下方文字：", text)
-    );
-  };
-
   function renderTodos() {
     document.getElementById("todoCount").textContent = state.todos.length;
     const el = document.getElementById("todoList");

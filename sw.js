@@ -1,4 +1,4 @@
-const CACHE_NAME = "mold-manager-v20";
+const CACHE_NAME = "mold-manager-v21";
 // 獨立持久化照片快取：未來升級系統版本（CACHE_NAME）時絕不清空已預載的木模照片
 const PHOTO_CACHE_NAME = "mold-manager-photos-v1";
 
