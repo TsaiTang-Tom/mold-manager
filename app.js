@@ -27,6 +27,7 @@
   const MAX_LOGIN_ATTEMPTS = 5;
   const LOCKOUT_MINUTES = 30;
   const LOCKOUT_MS = LOCKOUT_MINUTES * 60 * 1000;
+  const PHOTO_CACHE_NAME = "mold-manager-photos-v1";
   const PAGE_SIZE = 50;
   const PILLAR_OPTIONS = ["12", "23", "34", "45", "56", "67", "78", "89", "910", "1011", "1112", "1213", "1314", "1415", "1516"];
 
@@ -1466,6 +1467,116 @@
     renderMoldCatalog();
   };
 
+  async function cacheSinglePhotoUrl(url, cacheObj) {
+    if (!url || !/^https?:\/\//i.test(url)) return "skip";
+    try {
+      const existing = await cacheObj.match(url);
+      if (existing) return "cached";
+      const res = await fetch(url, { mode: "no-cors" });
+      if (res && (res.ok || res.type === "opaque")) {
+        await cacheObj.put(url, res);
+        return "downloaded";
+      }
+      return "failed";
+    } catch (e) {
+      return "failed";
+    }
+  }
+
+  function preloadUrlsInBackground(urls) {
+    if (!navigator.onLine || !("caches" in window)) return;
+    const valid = [...new Set((urls || []).filter((u) => u && /^https?:\/\//i.test(u)))];
+    if (valid.length === 0) return;
+    caches.open(PHOTO_CACHE_NAME).then((cache) => {
+      valid.forEach((u) => { cacheSinglePhotoUrl(u, cache).catch(() => {}); });
+    }).catch(() => {});
+  }
+
+  // 一鍵增量預載全部已建檔木模照片（上模照＋下模照＋歸位照）至手機持久快取，已快取者自動跳過
+  let isPreloadingPhotos = false;
+  window.preloadOfflineMoldPhotos = async function () {
+    if (isPreloadingPhotos) return;
+    if (!navigator.onLine) {
+      showBar("moldPhotoStatusBar", "目前處於離線狀態，請連上 Wi-Fi 或行動網路後再預載照片。", true);
+      return;
+    }
+    if (!("caches" in window)) {
+      showBar("moldPhotoStatusBar", "目前瀏覽器環境不支援離線快取（請透過 HTTPS 網址開啟）。", true);
+      return;
+    }
+
+    const urlSet = new Set();
+    for (let i = 0; i < state.molds.length; i++) {
+      const m = state.molds[i];
+      if (m.upper_photo_url && /^https?:\/\//i.test(m.upper_photo_url)) urlSet.add(m.upper_photo_url);
+      if (m.lower_photo_url && /^https?:\/\//i.test(m.lower_photo_url)) urlSet.add(m.lower_photo_url);
+      if (m.latest_photo_url && /^https?:\/\//i.test(m.latest_photo_url)) urlSet.add(m.latest_photo_url);
+    }
+
+    const btn = document.getElementById("preloadPhotosBtn");
+    isPreloadingPhotos = true;
+    if (btn) btn.disabled = true;
+
+    try {
+      // 同步確保廠房位置配置圖已離線存妥
+      if (isCloudReady() && !state.zoneMapDataUrl) {
+        await syncZoneMapFromCloud();
+      }
+
+      const urls = Array.from(urlSet);
+      if (urls.length === 0) {
+        showBar("moldPhotoStatusBar", "ℹ️ 目前資料庫中尚無雲端木模照片可預載（廠房配置圖已同步確認）。", false);
+        return;
+      }
+
+      const cache = await caches.open(PHOTO_CACHE_NAME);
+      const total = urls.length;
+      let cursor = 0;
+      let done = 0;
+      let downloaded = 0;
+      let skipped = 0;
+      let failed = 0;
+
+      const updateProgress = () => {
+        showBar(
+          "moldPhotoStatusBar",
+          `📥 正在離線預載木模照片：${done} / ${total} 張（新下載 ${downloaded}、已快取跳過 ${skipped}）...`,
+          false
+        );
+      };
+      updateProgress();
+
+      const workerCount = Math.min(4, total);
+      const workers = [];
+      for (let w = 0; w < workerCount; w++) {
+        workers.push((async () => {
+          while (cursor < total) {
+            const url = urls[cursor++];
+            const status = await cacheSinglePhotoUrl(url, cache);
+            if (status === "downloaded") downloaded++;
+            else if (status === "cached") skipped++;
+            else if (status === "failed") failed++;
+            done++;
+            if (done === total || done % 3 === 0) updateProgress();
+          }
+        })());
+      }
+      await Promise.all(workers);
+
+      const failNote = failed > 0 ? `、失敗 ${failed} 張` : "";
+      showBar(
+        "moldPhotoStatusBar",
+        `✅ 離線預載完成！共 ${total} 張木模照片已就緒（本次新下載 ${downloaded} 張、已快取跳過 ${skipped} 張${failNote}），進無網路區可直接查圖。`,
+        failed > 0 && downloaded === 0 && skipped === 0
+      );
+    } catch (err) {
+      showBar("moldPhotoStatusBar", "離線預載失敗：" + (err.message || err), true);
+    } finally {
+      isPreloadingPhotos = false;
+      if (btn) btn.disabled = false;
+    }
+  };
+
   window.triggerMoldPartPhoto = function (moldId, partType) {
     if (!requirePhotoEditor()) return;
     state.activePhotoUploadTarget = { moldId, partType: partType === "lower" ? "lower" : "upper" };
@@ -2263,9 +2374,13 @@
       created_at: Date.now()
     };
 
-    // 若有雲端照片網址且目前在線上，背景通知 Service Worker 預先快取照片供離線檢視
-    if (todo.photo && /^https?:\/\//i.test(todo.photo) && navigator.onLine) {
-      fetch(todo.photo, { mode: "no-cors" }).catch(() => {});
+    // 若目前在線上，背景順手將該料號的歸位照與上／下模照片一併寫入持久快取供無網路查閱
+    if (navigator.onLine) {
+      preloadUrlsInBackground([
+        todo.photo,
+        found ? found.upper_photo_url : "",
+        found ? found.lower_photo_url : ""
+      ]);
     }
 
     await MoldDB.putTodo(todo);

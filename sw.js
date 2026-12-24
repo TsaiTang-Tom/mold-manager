@@ -1,4 +1,7 @@
-const CACHE_NAME = "mold-manager-v18";
+const CACHE_NAME = "mold-manager-v19";
+// 獨立持久化照片快取：未來升級系統版本（CACHE_NAME）時絕不清空已預載的木模照片
+const PHOTO_CACHE_NAME = "mold-manager-photos-v1";
+
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -11,10 +14,14 @@ const PRECACHE_URLS = [
   "./icons/icon.svg"
 ];
 
-// 允許離線快取的外部套件與圖片網域（掃碼套件、Tesseract OCR 模型、Excel 解析套件、Drive 照片）
-const RUNTIME_CACHE_HOSTS = [
+// 第三方離線套件（掃碼套件、Tesseract OCR 模型、Excel 解析套件）
+const VENDOR_CACHE_HOSTS = [
   "cdn.jsdelivr.net",
-  "unpkg.com",
+  "unpkg.com"
+];
+
+// Google Drive 木模照片網域（存入持久照片快取）
+const PHOTO_CACHE_HOSTS = [
   "drive.google.com",
   "lh3.googleusercontent.com"
 ];
@@ -29,7 +36,11 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== PHOTO_CACHE_NAME)
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -62,19 +73,38 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 第三方離線套件（html5-qrcode / tesseract / xlsx）與 Drive 照片：快取優先，未命中則抓取並快取
-  if (RUNTIME_CACHE_HOSTS.some((h) => url.hostname.includes(h))) {
+  // Google Drive 木模照片：優先讀取持久照片快取，未命中才抓網路並寫入持久快取
+  if (PHOTO_CACHE_HOSTS.some((h) => url.hostname.includes(h))) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res && (res.status === 200 || res.type === "opaque")) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        });
-      })
+      caches.open(PHOTO_CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && (res.status === 200 || res.type === "opaque")) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  // 第三方離線套件（html5-qrcode / tesseract / xlsx）：快取優先
+  if (VENDOR_CACHE_HOSTS.some((h) => url.hostname.includes(h))) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && (res.status === 200 || res.type === "opaque")) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          });
+        })
+      )
     );
   }
 });

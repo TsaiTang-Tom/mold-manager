@@ -195,9 +195,14 @@
       <div class="card">
         <div class="card-title">
           <span>📁 木模資料</span>
-          <button type="button" id="catalogRefreshBtn" class="btn btn-outline btn-sm" onclick="syncMoldsFromCloud(false)">
-            🔄 更新資料
-          </button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="preloadPhotosBtn" class="btn btn-outline btn-sm" onclick="preloadOfflineMoldPhotos()">
+              📥 離線預載照片
+            </button>
+            <button type="button" id="catalogRefreshBtn" class="btn btn-outline btn-sm" onclick="syncMoldsFromCloud(false)">
+              🔄 更新資料
+            </button>
+          </div>
         </div>
 
         <div class="field-group row-flex">
