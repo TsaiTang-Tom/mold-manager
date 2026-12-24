@@ -148,16 +148,18 @@
         </details>
       </div>
 
-      <!-- 4. 待找木模清單（含離線快取定位照片與打勾領模） -->
+      <!-- 4. 待找木模清單（含離線快取定位照片與 QR 驗證防拿錯鎖定） -->
       <div class="card">
         <div class="card-title">
           <span>📋 待找木模清單（<span id="todoCount">0</span>）</span>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="todoScanVerifyBtn" class="btn btn-primary btn-sm" onclick="openQrScanner('verify-all')">📷 掃 QR 驗證</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="copyTodoText()">複製清單</button>
             <button type="button" class="btn btn-danger-outline btn-sm" onclick="clearTodos()">清空</button>
           </div>
         </div>
 
+        <div id="todoVerifyStatusBar" class="status-bar" style="margin-top:0; margin-bottom:10px;"></div>
         <div id="todoList"></div>
 
         <div class="row-flex" style="margin-top: 10px;">

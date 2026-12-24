@@ -972,8 +972,58 @@ details summary {
   width: 26px;
   height: 26px;
   margin-top: 2px;
-  cursor: pointer;
+  cursor: default;
   flex-shrink: 0;
+  accent-color: var(--success);
+}
+
+.todo-left input[type="checkbox"]:disabled {
+  opacity: 0.92;
+}
+
+.todo-verify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.todo-badge-verified {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.todo-badge-unverified {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.todo-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  align-items: stretch;
+}
+
+.btn-locked-del {
+  background: #f1f5f9;
+  color: #94a3b8;
+  border: 1px solid #cbd5e1;
+  cursor: not-allowed;
 }
 
 .todo-done .todo-code {
@@ -1285,6 +1335,12 @@ details summary {
   font-size: 0.92rem;
   margin-bottom: 10px;
   min-height: 38px;
+}
+
+.qr-toast.error {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1.5px solid #fca5a5;
 }
 
 /* 全螢幕照片雙指縮放檢視器 */

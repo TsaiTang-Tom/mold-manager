@@ -187,6 +187,12 @@
     return hits.slice(0, maxItems);
   }
 
+  function isExactQrCodeMatch(scannedText, expectedCode) {
+    const a = String(scannedText || "").trim().toUpperCase();
+    const b = String(expectedCode || "").trim().toUpperCase();
+    return !!a && !!b && a === b;
+  }
+
   function matchCandidatesAgainstMaster(rawToken, masterIndex) {
     const normalized = normalizePartSymbols(rawToken).trim().replace(/^[-\.]+|[-\.]+$/g, "");
     if (!normalized) return [];
@@ -1011,6 +1017,7 @@
     buildMasterIndex,
     weightedDistance,
     searchMasterSuggestions,
+    isExactQrCodeMatch,
     isLikelyPartCode,
     matchCandidatesAgainstMaster,
     matchAgainstMaster,

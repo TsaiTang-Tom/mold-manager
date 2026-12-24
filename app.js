@@ -131,6 +131,9 @@
     document.body.classList.remove("role-viewer", "role-photo_editor", "role-admin");
     document.body.classList.add("role-" + state.role);
     updateTopModeAndBadges();
+    if (document.getElementById("todoList")) {
+      renderTodos();
+    }
   }
 
   function isCloudReady() {
@@ -995,13 +998,105 @@
     } catch (e) {}
   }
 
-  window.openQrScanner = async function (mode) {
-    const scanMode = mode === "catalog" ? "catalog" : "checkin";
-    const statusBarId = scanMode === "catalog" ? "moldPhotoStatusBar" : "checkinStatusBar";
+  function beepError() {
+    try {
+      if (navigator.vibrate) navigator.vibrate([120, 70, 120]);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const playTone = (startOffset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.value = 240;
+        gain.gain.value = 0.09;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + startOffset);
+        osc.stop(ctx.currentTime + startOffset + 0.13);
+      };
+      playTone(0);
+      playTone(0.18);
+      setTimeout(() => { try { ctx.close(); } catch (e2) {} }, 450);
+    } catch (e) {}
+  }
+
+  async function processTodoQrScan(decodedText, targetTodoId) {
+    const scanned = String(decodedText || "").trim();
+    if (!scanned) return { matched: false, reason: "empty" };
+
+    if (targetTodoId) {
+      const target = state.todos.find((t) => t.id === targetTodoId);
+      if (!target) {
+        return { matched: false, reason: "missing", message: "找不到對應的待找項目。" };
+      }
+      if (!MoldOCR.isExactQrCodeMatch(scanned, target.code)) {
+        return {
+          matched: false,
+          reason: "mismatch",
+          message: `❌ 拿錯木模！掃到「${scanned.toUpperCase()}」，應為「${target.code}」`
+        };
+      }
+      target.verified = true;
+      target.done = true;
+      target.verified_time = getShortTimeStr();
+      await MoldDB.putTodo(target);
+      state.todos = await MoldDB.getAllTodos();
+      renderTodos();
+      updateTopModeAndBadges();
+      return { matched: true, item: target };
+    }
+
+    // 頂部「📷 掃 QR 驗證」：比對清單內尚未驗證的項目
+    const unverifiedMatch = state.todos.find((t) => !t.verified && MoldOCR.isExactQrCodeMatch(scanned, t.code));
+    if (unverifiedMatch) {
+      unverifiedMatch.verified = true;
+      unverifiedMatch.done = true;
+      unverifiedMatch.verified_time = getShortTimeStr();
+      await MoldDB.putTodo(unverifiedMatch);
+      state.todos = await MoldDB.getAllTodos();
+      renderTodos();
+      updateTopModeAndBadges();
+      return { matched: true, item: unverifiedMatch };
+    }
+
+    const alreadyVerified = state.todos.find((t) => t.verified && MoldOCR.isExactQrCodeMatch(scanned, t.code));
+    if (alreadyVerified) {
+      return {
+        matched: false,
+        reason: "already",
+        message: `ℹ️ 「${alreadyVerified.code}」已完成驗證，請改掃其他尚未驗證的木模。`
+      };
+    }
+
+    return {
+      matched: false,
+      reason: "not_in_list",
+      message: `❌ 料號不符！掃到「${scanned.toUpperCase()}」，不在待找木模清單中，請確認是否拿錯木模！`
+    };
+  }
+
+  window.openQrScanner = async function (mode, targetTodoId) {
+    const scanMode = (mode === "catalog" || mode === "verify-all" || mode === "verify-one") ? mode : "checkin";
+    const isVerifyMode = scanMode === "verify-all" || scanMode === "verify-one";
+    const statusBarId = scanMode === "catalog"
+      ? "moldPhotoStatusBar"
+      : (isVerifyMode ? "todoVerifyStatusBar" : "checkinStatusBar");
     hideBar(statusBarId);
 
+    if (isVerifyMode) {
+      if (state.todos.length === 0) {
+        showBar("todoVerifyStatusBar", "目前待找木模清單是空的，無需驗證。", true);
+        return;
+      }
+      if (scanMode === "verify-all" && !state.todos.some((t) => !t.verified)) {
+        showBar("todoVerifyStatusBar", "✅ 清單中所有木模皆已完成 QR Code 驗證！", false);
+        return;
+      }
+    }
+
     if (typeof Html5Qrcode === "undefined") {
-      showBar(statusBarId, "QR 掃碼元件尚未載入完成（請確認首次開啟已連網快取，或先改用手動輸入模號）。", true);
+      showBar(statusBarId, "QR 掃碼元件尚未載入完成（請確認首次開啟已連網快取）。", true);
       return;
     }
 
@@ -1010,9 +1105,21 @@
     const toastEl = document.getElementById("qrToast");
     const doneBtn = document.getElementById("qrDoneBtn");
 
+    if (toastEl) toastEl.classList.remove("error");
+
     if (scanMode === "catalog") {
       if (titleEl) titleEl.textContent = "📷 掃描 QR Code 查詢木模";
       if (toastEl) toastEl.textContent = "將鏡頭對準木模 QR Code，掃到後自動跳轉查詢該筆資料";
+      if (doneBtn) doneBtn.style.display = "none";
+    } else if (scanMode === "verify-one") {
+      const target = state.todos.find((t) => t.id === targetTodoId);
+      if (!target) return;
+      if (titleEl) titleEl.textContent = `📷 QR 驗證：${target.code}`;
+      if (toastEl) toastEl.textContent = `請掃描木模「${target.code}」的鋁牌 QR Code 進行核對`;
+      if (doneBtn) doneBtn.style.display = "none";
+    } else if (scanMode === "verify-all") {
+      if (titleEl) titleEl.textContent = "📷 掃描 QR Code 驗證木模";
+      if (toastEl) toastEl.textContent = "將鏡頭對準找到的木模 QR Code，核對無誤立即打勾並返回清單";
       if (doneBtn) doneBtn.style.display = "none";
     } else {
       if (titleEl) titleEl.textContent = "📷 鋁牌 QR Code 連掃";
@@ -1024,6 +1131,9 @@
     modal.setAttribute("aria-hidden", "false");
 
     let handledSingle = false;
+    let lastErrorKey = "";
+    let lastErrorAt = 0;
+
     try {
       state.qrScanner = new Html5Qrcode("qrReaderBox");
       await state.qrScanner.start(
@@ -1050,12 +1160,36 @@
             return;
           }
 
+          if (isVerifyMode) {
+            if (handledSingle) return;
+            const res = await processTodoQrScan(decodedText, scanMode === "verify-one" ? targetTodoId : "");
+            if (res.matched) {
+              handledSingle = true;
+              beepSuccess();
+              await closeQrScanner();
+              showBar("todoVerifyStatusBar", `✅ QR 驗證成功：「${res.item.code}」已自動打勾並解鎖刪除！`, false);
+            } else {
+              const now = Date.now();
+              if (lastErrorKey !== code || now - lastErrorAt >= 1800) {
+                lastErrorKey = code;
+                lastErrorAt = now;
+                if (res.reason !== "already") beepError();
+              }
+              if (toastEl) {
+                toastEl.textContent = res.message || "❌ 料號不符，請確認是否拿錯木模！";
+                toastEl.classList.toggle("error", res.reason !== "already");
+              }
+            }
+            return;
+          }
+
           const now = Date.now();
           if (state.qrLastScanned[code] && now - state.qrLastScanned[code] < 2500) return;
           state.qrLastScanned[code] = now;
           const added = addScannedMoldId(code);
           beepSuccess();
           if (toastEl) {
+            toastEl.classList.remove("error");
             toastEl.textContent = added
               ? `✅ 已掃入：${code}（共 ${state.scannedMolds.length} 塊，可繼續掃下一塊）`
               : `ℹ️ 已在清單中：${code}`;
@@ -1065,7 +1199,7 @@
       );
     } catch (err) {
       closeQrScanner();
-      showBar(statusBarId, "無法啟動 QR 掃碼鏡頭：" + (err.message || err) + "，可改用手動輸入模號。", true);
+      showBar(statusBarId, "無法啟動 QR 掃碼鏡頭：" + (err.message || err), true);
     }
   };
 
@@ -2371,6 +2505,8 @@
       photo: found ? (found.latest_photo_local || found.latest_photo_url || "") : "",
       time: getShortTimeStr(),
       done: false,
+      verified: false,
+      verified_time: "",
       created_at: Date.now()
     };
 
@@ -2391,17 +2527,20 @@
     }
   };
 
-  window.toggleTodo = async function (id) {
+  window.deleteTodo = async function (id, forceAdmin) {
     const item = state.todos.find((t) => t.id === id);
     if (!item) return;
-    item.done = !item.done;
-    await MoldDB.putTodo(item);
-    state.todos = await MoldDB.getAllTodos();
-    renderTodos();
-    updateTopModeAndBadges();
-  };
 
-  window.deleteTodo = async function (id) {
+    if (!item.verified) {
+      if (!isAdmin() || !forceAdmin) {
+        showBar("todoVerifyStatusBar", `🔒 「${item.code}」尚未通過 QR Code 驗證，無法刪除！請先掃描木模鋁牌驗證。`, true);
+        return;
+      }
+      if (!confirm(`⚠️「${item.code}」尚未通過 QR Code 驗證。\n確定要以管理者權限強制刪除嗎？（例如無鋁牌／誤加）`)) {
+        return;
+      }
+    }
+
     await MoldDB.deleteTodo(id);
     state.todos = await MoldDB.getAllTodos();
     renderTodos();
@@ -2410,17 +2549,49 @@
 
   window.clearTodos = async function () {
     if (state.todos.length === 0) return;
-    if (!confirm("確定要清空所有待找木模清單嗎？")) return;
+    const verifiedItems = state.todos.filter((t) => !!t.verified);
+    const unverifiedCount = state.todos.length - verifiedItems.length;
+
+    if (verifiedItems.length > 0) {
+      const msg = unverifiedCount > 0
+        ? `確定要清除 ${verifiedItems.length} 筆已驗證項目嗎？（尚有 ${unverifiedCount} 筆未驗證項目將會保留）`
+        : `確定要清空全部 ${verifiedItems.length} 筆已驗證項目嗎？`;
+      if (!confirm(msg)) return;
+      for (let i = 0; i < verifiedItems.length; i++) {
+        await MoldDB.deleteTodo(verifiedItems[i].id);
+      }
+      state.todos = await MoldDB.getAllTodos();
+      renderTodos();
+      updateTopModeAndBadges();
+      showBar(
+        "todoVerifyStatusBar",
+        unverifiedCount > 0
+          ? `✅ 已清除 ${verifiedItems.length} 筆已驗證項目，保留 ${unverifiedCount} 筆尚未驗證項目。`
+          : `✅ 已清空 ${verifiedItems.length} 筆已驗證項目。`,
+        false
+      );
+      return;
+    }
+
+    // 全部皆未驗證
+    if (!isAdmin()) {
+      showBar("todoVerifyStatusBar", `🔒 目前 ${unverifiedCount} 筆項目皆尚未完成 QR Code 驗證，無法清空！請先掃碼驗證。`, true);
+      return;
+    }
+    if (!confirm(`⚠️ 清單中 ${unverifiedCount} 筆皆尚未通過 QR Code 驗證。\n確定要以管理者權限強制清空全部項目嗎？`)) {
+      return;
+    }
     await MoldDB.clearTodos();
     state.todos = [];
     renderTodos();
     updateTopModeAndBadges();
+    showBar("todoVerifyStatusBar", `✅ 已由管理者強制清空 ${unverifiedCount} 筆未驗證項目。`, false);
   };
 
   window.copyTodoText = function () {
     if (state.todos.length === 0) return alert("目前清單是空的。");
     const text = "【待找木模清單】\n" + state.todos.map((t) =>
-      `${t.done ? "✅" : "⬜"} ${t.code}｜${t.customer}${t.weight ? "｜" + t.weight + " kg" : ""}｜${t.zone}${t.note ? "（" + t.note + "）" : ""}`
+      `${t.verified ? "✅" : "⬜"} ${t.code}｜${t.customer}${t.weight ? "｜" + t.weight + " kg" : ""}｜${t.zone}${t.note ? "（" + t.note + "）" : ""}`
     ).join("\n");
     navigator.clipboard.writeText(text).then(
       () => alert("已複製清單文字，可直接貼到 LINE！"),
@@ -2435,24 +2606,52 @@
       el.innerHTML = `<div class="empty-msg">尚未加入任何待找木模</div>`;
       return;
     }
+    const adminMode = isAdmin();
     el.innerHTML = state.todos.map((t) => {
+      const isVerified = !!t.verified;
       const thumbHtml = t.photo
         ? `<img class="todo-thumb" src="${escapeHtml(t.photo)}" alt="${escapeHtml(t.code)}" onclick="openLightbox('${escapeHtml(t.photo).replace(/'/g, "\\'")}', '${escapeHtml(t.code)}（${escapeHtml(t.zone)}）')" />`
         : "";
       const noteHtml = t.note ? `<div class="mold-note" style="margin-top:4px;">📝 ${escapeHtml(t.note)}</div>` : "";
       const weightPart = t.weight ? ` ｜ ${escapeHtml(t.weight)} kg` : "";
+      const safeTodoId = escapeHtml(t.id).replace(/'/g, "\\'");
+
+      const verifyBadgeHtml = isVerified
+        ? `<span class="todo-badge-verified">✅ 已驗證${t.verified_time ? " " + escapeHtml(t.verified_time) : ""}</span>`
+        : `<span class="todo-badge-unverified">待掃 QR 驗證</span>`;
+
+      let actionsHtml = "";
+      if (isVerified) {
+        actionsHtml = `
+          <div class="todo-actions">
+            <button type="button" class="btn btn-outline btn-sm" onclick="deleteTodo('${safeTodoId}')">刪除</button>
+          </div>
+        `;
+      } else {
+        const delBtnHtml = adminMode
+          ? `<button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteTodo('${safeTodoId}', true)">強制刪除</button>`
+          : `<button type="button" class="btn btn-sm btn-locked-del" disabled title="須先掃描 QR Code 驗證成功才可刪除">🔒 刪除</button>`;
+        actionsHtml = `
+          <div class="todo-actions">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openQrScanner('verify-one', '${safeTodoId}')">📷 驗證</button>
+            ${delBtnHtml}
+          </div>
+        `;
+      }
+
       return `
-        <div class="todo-item ${t.done ? "todo-done" : ""}">
+        <div class="todo-item ${isVerified ? "todo-done" : ""}" data-todo-id="${escapeHtml(t.id)}" data-verified="${isVerified ? "1" : "0"}">
           <div class="todo-left">
-            <input type="checkbox" ${t.done ? "checked" : ""} onchange="toggleTodo('${escapeHtml(t.id)}')" />
+            <input type="checkbox" ${isVerified ? "checked" : ""} disabled aria-label="QR 驗證狀態" />
             <div style="min-width:0; flex:1;">
               <div class="todo-code">${escapeHtml(t.code)}</div>
               <div class="todo-meta">${escapeHtml(t.customer)}${weightPart} ｜ <b>${escapeHtml(t.zone)}</b> ｜ ${escapeHtml(t.time)}</div>
+              <div class="todo-verify-row">${verifyBadgeHtml}</div>
               ${noteHtml}
             </div>
           </div>
           ${thumbHtml}
-          <button type="button" class="btn btn-outline btn-sm" onclick="deleteTodo('${escapeHtml(t.id)}')">刪除</button>
+          ${actionsHtml}
         </div>
       `;
     }).join("");
@@ -2564,5 +2763,5 @@
   }
 
   // 匯出供測試檢視
-  window.__MOLD_APP__ = { state, composeZonePair, syncPendingCheckIns, syncMoldsFromCloud, syncZoneMapFromCloud };
+  window.__MOLD_APP__ = { state, composeZonePair, syncPendingCheckIns, syncMoldsFromCloud, syncZoneMapFromCloud, processTodoQrScan };
 })();
