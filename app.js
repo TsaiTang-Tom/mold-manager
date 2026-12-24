@@ -15,12 +15,18 @@
     OPERATOR: "mm_operator",
     MODE: "mm_mode", // "cloud" | "local"
     ROLE: "mm_role", // "viewer" | "photo_editor" | "admin"
-    AUTH_OK: "mm_auth_ok"
+    AUTH_OK: "mm_auth_ok",
+    CLIENT_ID: "mm_client_id",
+    AUTH_FAILS: "mm_auth_fails",
+    AUTH_LOCK_UNTIL: "mm_auth_lock_until"
   };
 
   const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbxUw7wKemHyVErUFhqfINGcS-LLDHFT5PPoqClnwxv65zHaLj1fHBby23vyDsr__tWa/exec";
   const LOCAL_PHOTO_PASSCODE = "5678";
   const LOCAL_ADMIN_PASSCODE = "8888";
+  const MAX_LOGIN_ATTEMPTS = 5;
+  const LOCKOUT_MINUTES = 30;
+  const LOCKOUT_MS = LOCKOUT_MINUTES * 60 * 1000;
   const PAGE_SIZE = 50;
   const PILLAR_OPTIONS = ["12", "23", "34", "45", "56", "67", "78", "89", "910", "1011", "1112", "1213", "1314", "1415", "1516"];
 
@@ -271,6 +277,9 @@
     state.todos = await MoldDB.getAllTodos();
     // 僅在已通過密碼驗證（雲端登入）時才顯示手機快取的機密廠房配置圖
     state.zoneMapDataUrl = isCloudReady() ? (await MoldDB.getMeta("zone_map_data_url", "")) : "";
+
+    // 同步本機與 IndexedDB 的登入鎖定狀態（取較嚴格者，防止重整或清單一欄位繞過）
+    await hydrateAuthLockState();
   }
 
   function renderAll() {
@@ -302,7 +311,7 @@
     try {
       const cfg = getConfig();
       const sep = cfg.gasUrl.includes("?") ? "&" : "?";
-      const res = await fetch(`${cfg.gasUrl}${sep}action=getZoneMap&passcode=${encodeURIComponent(cfg.passcode)}`);
+      const res = await fetch(`${cfg.gasUrl}${sep}action=getZoneMap&passcode=${encodeURIComponent(cfg.passcode)}&client_id=${encodeURIComponent(getClientId())}`);
       const data = await res.json();
       if (data && data.success && data.data_url) {
         state.zoneMapDataUrl = data.data_url;
@@ -364,7 +373,146 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   };
 
-  // ====== 模組 0：Passcode 驗證與設定 ======
+  // ====== 模組 0：Passcode 驗證、錯誤 5 次鎖定 30 分鐘與設定 ======
+  let authLockTimer = null;
+
+  function getClientId() {
+    let cid = (localStorage.getItem(STORAGE_KEYS.CLIENT_ID) || "").trim();
+    if (!cid) {
+      cid = "DEV-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+      localStorage.setItem(STORAGE_KEYS.CLIENT_ID, cid);
+    }
+    return cid;
+  }
+
+  function readLocalAuthLock() {
+    const fails = Math.max(0, parseInt(localStorage.getItem(STORAGE_KEYS.AUTH_FAILS) || "0", 10) || 0);
+    const lockUntil = Math.max(0, parseInt(localStorage.getItem(STORAGE_KEYS.AUTH_LOCK_UNTIL) || "0", 10) || 0);
+    return { fails, lockUntil };
+  }
+
+  function writeLocalAuthLock(fails, lockUntil) {
+    localStorage.setItem(STORAGE_KEYS.AUTH_FAILS, String(Math.max(0, fails || 0)));
+    localStorage.setItem(STORAGE_KEYS.AUTH_LOCK_UNTIL, String(Math.max(0, lockUntil || 0)));
+    MoldDB.setMeta("auth_lock_state", { fails: Math.max(0, fails || 0), lockUntil: Math.max(0, lockUntil || 0) }).catch(() => {});
+  }
+
+  async function hydrateAuthLockState() {
+    const ls = readLocalAuthLock();
+    const idb = await MoldDB.getMeta("auth_lock_state", null);
+    const now = Date.now();
+    let fails = ls.fails;
+    let lockUntil = ls.lockUntil;
+    if (idb && typeof idb === "object") {
+      if ((idb.lockUntil || 0) > lockUntil) lockUntil = idb.lockUntil;
+      if ((idb.fails || 0) > fails) fails = idb.fails;
+    }
+    if (lockUntil > 0 && lockUntil <= now) {
+      lockUntil = 0;
+      fails = 0;
+    }
+    writeLocalAuthLock(fails, lockUntil);
+  }
+
+  function getRemainingLockSec() {
+    const cur = readLocalAuthLock();
+    if (!cur.lockUntil) return 0;
+    const diff = cur.lockUntil - Date.now();
+    if (diff <= 0) {
+      writeLocalAuthLock(0, 0);
+      return 0;
+    }
+    return Math.ceil(diff / 1000);
+  }
+
+  function formatLockCountdown(sec) {
+    const s = Math.max(1, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m > 0 ? `${m} 分 ${r} 秒` : `${r} 秒`;
+  }
+
+  function stopAuthLockTimer() {
+    if (authLockTimer) {
+      clearInterval(authLockTimer);
+      authLockTimer = null;
+    }
+  }
+
+  function updateAuthLockUI() {
+    const remSec = getRemainingLockSec();
+    const passInput = document.getElementById("cfgPasscode");
+    const verifyBtn = document.getElementById("verifyCloudBtn");
+    const photoBtn = document.getElementById("unlockLocalPhotoBtn");
+    const adminBtn = document.getElementById("unlockLocalAdminBtn");
+
+    if (remSec > 0) {
+      if (passInput) passInput.disabled = true;
+      if (verifyBtn) verifyBtn.disabled = true;
+      if (photoBtn) photoBtn.disabled = true;
+      if (adminBtn) adminBtn.disabled = true;
+      showBar("authStatusBar", `🔒 密碼錯誤已達 ${MAX_LOGIN_ATTEMPTS} 次，已暫時鎖定登入，請於 ${formatLockCountdown(remSec)} 後再試。`, true);
+      if (!authLockTimer) {
+        authLockTimer = setInterval(() => {
+          const left = getRemainingLockSec();
+          if (left <= 0) {
+            stopAuthLockTimer();
+            updateAuthLockUI();
+            hideBar("authStatusBar");
+          } else {
+            showBar("authStatusBar", `🔒 密碼錯誤已達 ${MAX_LOGIN_ATTEMPTS} 次，已暫時鎖定登入，請於 ${formatLockCountdown(left)} 後再試。`, true);
+          }
+        }, 1000);
+      }
+      return true;
+    }
+
+    stopAuthLockTimer();
+    if (passInput) passInput.disabled = false;
+    if (verifyBtn) verifyBtn.disabled = false;
+    if (photoBtn) photoBtn.disabled = false;
+    if (adminBtn) adminBtn.disabled = false;
+    return false;
+  }
+
+  function recordAuthFailureUI(serverInfo) {
+    const now = Date.now();
+    const cur = readLocalAuthLock();
+    let fails = cur.fails;
+    let lockUntil = cur.lockUntil;
+
+    if (serverInfo && serverInfo.locked && serverInfo.retry_after_sec > 0) {
+      fails = MAX_LOGIN_ATTEMPTS;
+      lockUntil = now + serverInfo.retry_after_sec * 1000;
+    } else if (serverInfo && typeof serverInfo.remaining_attempts === "number") {
+      fails = Math.max(fails + 1, MAX_LOGIN_ATTEMPTS - serverInfo.remaining_attempts);
+      if (fails >= MAX_LOGIN_ATTEMPTS) {
+        lockUntil = now + LOCKOUT_MS;
+      }
+    } else {
+      fails = fails + 1;
+      if (fails >= MAX_LOGIN_ATTEMPTS) {
+        lockUntil = now + LOCKOUT_MS;
+      }
+    }
+
+    writeLocalAuthLock(fails, lockUntil);
+    if (lockUntil > now) {
+      updateAuthLockUI();
+      return;
+    }
+    const remaining = Math.max(1, MAX_LOGIN_ATTEMPTS - fails);
+    const msg = (serverInfo && serverInfo.error)
+      ? serverInfo.error
+      : `密碼錯誤，還剩 ${remaining} 次嘗試機會（連續錯誤 ${MAX_LOGIN_ATTEMPTS} 次將鎖定 ${LOCKOUT_MINUTES} 分鐘）。`;
+    showBar("authStatusBar", msg, true);
+  }
+
+  function clearAuthFailureUI() {
+    writeLocalAuthLock(0, 0);
+    updateAuthLockUI();
+  }
+
   window.openSettingsModal = function (isInitial) {
     const cfg = getConfig();
     document.getElementById("cfgGasUrl").value = cfg.gasUrl;
@@ -373,12 +521,14 @@
     const refreshBtn = document.getElementById("refreshCloudBtn");
     if (refreshBtn) refreshBtn.style.display = isCloudReady() ? "inline-flex" : "none";
     hideBar("authStatusBar");
+    updateAuthLockUI();
     const modal = document.getElementById("authModal");
     modal.classList.add("show");
     modal.setAttribute("aria-hidden", "false");
   };
 
   window.closeSettingsModal = function () {
+    stopAuthLockTimer();
     const modal = document.getElementById("authModal");
     modal.classList.remove("show");
     modal.setAttribute("aria-hidden", "true");
@@ -396,11 +546,17 @@
   };
 
   window.enterLocalPhotoEditorMode = function () {
+    if (updateAuthLockUI()) return;
     const inputCode = document.getElementById("cfgPasscode").value.trim();
-    if (inputCode !== LOCAL_PHOTO_PASSCODE && inputCode !== LOCAL_ADMIN_PASSCODE) {
+    if (!inputCode) {
       showBar("authStatusBar", "請於上方輸入本機圖檔維護密碼後再點解鎖。", true);
       return;
     }
+    if (inputCode !== LOCAL_PHOTO_PASSCODE && inputCode !== LOCAL_ADMIN_PASSCODE) {
+      recordAuthFailureUI(null);
+      return;
+    }
+    clearAuthFailureUI();
     const nextRole = inputCode === LOCAL_ADMIN_PASSCODE ? "admin" : "photo_editor";
     localStorage.setItem(STORAGE_KEYS.MODE, "local");
     localStorage.setItem(STORAGE_KEYS.ROLE, nextRole);
@@ -411,11 +567,17 @@
   };
 
   window.enterLocalAdminMode = function () {
+    if (updateAuthLockUI()) return;
     const inputCode = document.getElementById("cfgPasscode").value.trim();
-    if (inputCode !== LOCAL_ADMIN_PASSCODE) {
+    if (!inputCode) {
       showBar("authStatusBar", "請於上方輸入本機管理者密碼後再點解鎖。", true);
       return;
     }
+    if (inputCode !== LOCAL_ADMIN_PASSCODE) {
+      recordAuthFailureUI(null);
+      return;
+    }
+    clearAuthFailureUI();
     localStorage.setItem(STORAGE_KEYS.MODE, "local");
     localStorage.setItem(STORAGE_KEYS.ROLE, "admin");
     localStorage.setItem(STORAGE_KEYS.AUTH_OK, "0");
@@ -439,6 +601,7 @@
   };
 
   window.verifyAndConnectCloud = async function () {
+    if (updateAuthLockUI()) return;
     const url = document.getElementById("cfgGasUrl").value.trim() || DEFAULT_GAS_URL;
     const passcode = document.getElementById("cfgPasscode").value.trim();
 
@@ -457,12 +620,14 @@
 
     try {
       const sep = url.includes("?") ? "&" : "?";
-      const res = await fetch(`${url}${sep}action=verify&passcode=${encodeURIComponent(passcode)}`);
+      const res = await fetch(`${url}${sep}action=verify&passcode=${encodeURIComponent(passcode)}&client_id=${encodeURIComponent(getClientId())}`);
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.error || "密碼驗證失敗");
+        recordAuthFailureUI(data);
+        return;
       }
 
+      clearAuthFailureUI();
       const verifiedRole = (data.role === "admin" || data.role === "photo_editor") ? data.role : "viewer";
       state.role = verifiedRole;
 
@@ -485,9 +650,10 @@
         await syncAllPending(true);
       }
     } catch (err) {
-      showBar("authStatusBar", "連線驗證失敗：" + (err.message || err), true);
+      // 網路斷線／逾時不計入密碼錯誤次數
+      showBar("authStatusBar", "連線失敗（請檢查網路後再試）：" + (err.message || err), true);
     } finally {
-      btn.disabled = false;
+      if (getRemainingLockSec() === 0) btn.disabled = false;
     }
   };
 
@@ -518,7 +684,7 @@
     if (btn) btn.disabled = true;
     try {
       const sep = cfg.gasUrl.includes("?") ? "&" : "?";
-      const res = await fetch(`${cfg.gasUrl}${sep}action=getMolds&passcode=${encodeURIComponent(cfg.passcode)}`);
+      const res = await fetch(`${cfg.gasUrl}${sep}action=getMolds&passcode=${encodeURIComponent(cfg.passcode)}&client_id=${encodeURIComponent(getClientId())}`);
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "讀取雲端主檔失敗");
 
@@ -1134,6 +1300,7 @@
           body: JSON.stringify({
             action: "syncCheckIn",
             passcode: cfg.passcode,
+            client_id: getClientId(),
             records: [rec]
           })
         });
@@ -1385,6 +1552,7 @@
           body: JSON.stringify({
             action: "uploadMoldPartPhoto",
             passcode: cfg.passcode,
+            client_id: getClientId(),
             items: [it]
           })
         });
@@ -1599,6 +1767,7 @@
           body: JSON.stringify({
             action: "updateMold",
             passcode: cfg.passcode,
+            client_id: getClientId(),
             mold: {
               mold_id: updated.mold_id,
               client_name: updated.client_name,
@@ -1704,6 +1873,7 @@
           body: JSON.stringify({
             action: "importNewMolds",
             passcode: cfg.passcode,
+            client_id: getClientId(),
             backfill_weights: true,
             molds: toSendCloud
           })
