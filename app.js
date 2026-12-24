@@ -188,15 +188,20 @@
     // 歸位登記：拍照壓縮
     document.getElementById("checkinPhotoInput").addEventListener("change", handleCheckinPhotoSelected);
 
-    // 歸位手動輸入按 Enter 加入
-    document.getElementById("checkinManualInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); addManualCheckinMold(); }
-    });
+    // 歸位手動輸入：即時模糊比對候選選單（點選即加入）
+    setupManualSuggest("checkinManualInput", "checkinSuggestList", (code) => {
+      const added = addScannedMoldId(code);
+      if (!added) {
+        showBar("checkinStatusBar", `「${code}」已在本次歸位清單中。`, true);
+      } else {
+        hideBar("checkinStatusBar");
+      }
+    }, addManualCheckinMold);
 
-    // 待找清單手動輸入按 Enter 加入
-    document.getElementById("manualCodeInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); manualTodoLookup(); }
-    });
+    // 待找清單手動輸入：即時模糊比對候選選單（點選即加入）
+    setupManualSuggest("manualCodeInput", "todoSuggestList", (code) => {
+      addTodoItem(code);
+    }, manualTodoLookup);
 
     // ERP Excel / CSV 增量匯入
     document.getElementById("masterFileInput").addEventListener("change", handleMasterFileImport);
@@ -596,9 +601,131 @@
     return true;
   }
 
+  // ====== 共用：手動輸入即時模糊比對候選下拉選單 ======
+  function hideSuggestList(listId) {
+    const listEl = document.getElementById(listId);
+    if (!listEl) return;
+    listEl.classList.remove("show");
+    listEl.innerHTML = "";
+  }
+
+  function setupManualSuggest(inputId, listId, onSelectCode, onEnterSubmit) {
+    const inputEl = document.getElementById(inputId);
+    const listEl = document.getElementById(listId);
+    if (!inputEl || !listEl) return;
+
+    let currentItems = [];
+    let activeIdx = -1;
+    let timer = null;
+
+    const closeList = () => {
+      currentItems = [];
+      activeIdx = -1;
+      listEl.classList.remove("show");
+      listEl.innerHTML = "";
+    };
+
+    const pickItem = (idx) => {
+      const item = currentItems[idx];
+      if (!item) return;
+      inputEl.value = "";
+      closeList();
+      onSelectCode(item.code);
+    };
+
+    const highlightActive = () => {
+      const btns = listEl.querySelectorAll(".suggest-item");
+      btns.forEach((b, i) => b.classList.toggle("active", i === activeIdx));
+      if (activeIdx >= 0 && btns[activeIdx]) {
+        btns[activeIdx].scrollIntoView({ block: "nearest" });
+      }
+    };
+
+    const renderList = () => {
+      const q = inputEl.value.trim();
+      if (!q) {
+        closeList();
+        return;
+      }
+      currentItems = MoldOCR.searchMasterSuggestions(q, state.masterIndex, 8);
+      activeIdx = -1;
+      if (currentItems.length === 0) {
+        closeList();
+        return;
+      }
+      listEl.innerHTML = currentItems.map((it, idx) => {
+        const metaParts = [it.customer, it.zone];
+        if (it.weight) metaParts.push(`${it.weight} kg`);
+        const badge = it.fuzzy
+          ? `<span class="suggest-badge suggest-badge-fuzzy">相近</span>`
+          : `<span class="suggest-badge suggest-badge-add">＋ 選擇</span>`;
+        return `
+          <button type="button" class="suggest-item" role="option" data-idx="${idx}">
+            <div class="suggest-main">
+              <div class="suggest-code">${escapeHtml(it.code)}</div>
+              <div class="suggest-meta">${escapeHtml(metaParts.join(" ｜ "))}</div>
+            </div>
+            ${badge}
+          </button>
+        `;
+      }).join("");
+      listEl.classList.add("show");
+    };
+
+    inputEl.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(renderList, 50);
+    });
+
+    inputEl.addEventListener("focus", () => {
+      if (inputEl.value.trim()) renderList();
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" && currentItems.length > 0) {
+        e.preventDefault();
+        activeIdx = (activeIdx + 1) % currentItems.length;
+        highlightActive();
+      } else if (e.key === "ArrowUp" && currentItems.length > 0) {
+        e.preventDefault();
+        activeIdx = (activeIdx - 1 + currentItems.length) % currentItems.length;
+        highlightActive();
+      } else if (e.key === "Escape") {
+        closeList();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (activeIdx >= 0 && currentItems[activeIdx]) {
+          pickItem(activeIdx);
+        } else {
+          closeList();
+          if (onEnterSubmit) onEnterSubmit();
+        }
+      }
+    });
+
+    listEl.addEventListener("mousedown", (e) => {
+      // 防止點選候選列時先觸發 blur 導致手機點不到
+      e.preventDefault();
+    });
+
+    listEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".suggest-item");
+      if (!btn) return;
+      const idx = Number(btn.dataset.idx);
+      if (!isNaN(idx)) pickItem(idx);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (e.target !== inputEl && !listEl.contains(e.target)) {
+        closeList();
+      }
+    });
+  }
+
   window.addManualCheckinMold = function () {
     const input = document.getElementById("checkinManualInput");
     const raw = input.value.trim();
+    hideSuggestList("checkinSuggestList");
     if (!raw) return;
     if (!addScannedMoldId(raw)) {
       showBar("checkinStatusBar", `「${raw.toUpperCase()}」已在本次歸位清單中。`, true);
@@ -1925,6 +2052,7 @@
   window.manualTodoLookup = function () {
     const input = document.getElementById("manualCodeInput");
     const raw = input.value.trim().toUpperCase();
+    hideSuggestList("todoSuggestList");
     if (!raw) return;
     const m = MoldOCR.matchAgainstMaster(raw, state.masterIndex);
     if (m && m.type === "fuzzy") {

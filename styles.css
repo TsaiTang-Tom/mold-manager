@@ -1001,6 +1001,88 @@ details summary {
   font-size: 0.94rem;
 }
 
+/* 手動輸入即時模糊比對候選清單 */
+.suggest-list {
+  display: none;
+  margin-top: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1.5px solid #93c5fd;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.suggest-list.show {
+  display: block;
+}
+
+.suggest-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  border: none;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.suggest-item:last-child {
+  border-bottom: none;
+}
+
+.suggest-item:hover,
+.suggest-item.active {
+  background: #eff6ff;
+}
+
+.suggest-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.suggest-code {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.suggest-meta {
+  font-size: 0.94rem;
+  color: #475569;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggest-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.suggest-badge-fuzzy {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.suggest-badge-add {
+  background: #dcfce7;
+  color: #166534;
+}
+
 /* 全螢幕紅框 OCR 取景視窗（完整保留既有規格） */
 .camera-modal {
   position: fixed;

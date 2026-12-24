@@ -121,6 +121,72 @@
     return false;
   }
 
+  function searchMasterSuggestions(query, masterIndex, limit) {
+    const maxItems = limit || 8;
+    const qRaw = String(query || "").trim();
+    if (!qRaw || !Array.isArray(masterIndex) || masterIndex.length === 0) return [];
+
+    const qUpper = normalizePartSymbols(qRaw).trim();
+    const qPlain = qRaw.toUpperCase();
+    const qCompact = toCompactAlnum(qUpper);
+    const hits = [];
+
+    for (let i = 0; i < masterIndex.length; i++) {
+      const item = masterIndex[i];
+      const code = item.code || "";
+      const compact = item.compactCode || "";
+      const customer = String(item.customer || "");
+      const partName = String((item.mold && item.mold.part_name) || "");
+      const weight = String((item.mold && item.mold.weight) || "");
+
+      let score = 0;
+      let fuzzy = false;
+
+      if (code === qUpper || code === qPlain || (qCompact.length >= 2 && compact === qCompact)) {
+        score = 1000;
+      } else if (code.startsWith(qUpper) || code.startsWith(qPlain) || (qCompact.length >= 2 && compact.startsWith(qCompact))) {
+        score = 920 - Math.min(40, code.length * 0.2);
+      } else if (code.endsWith("-" + qUpper) || code.endsWith(qUpper) || (qCompact.length >= 2 && compact.endsWith(qCompact))) {
+        score = 860 - Math.min(30, code.length * 0.2);
+      } else {
+        const idxCode = code.indexOf(qUpper);
+        const idxCompact = qCompact.length >= 2 ? compact.indexOf(qCompact) : -1;
+        if (idxCode >= 0 || idxCompact >= 0) {
+          const pos = idxCode >= 0 ? idxCode : idxCompact;
+          score = 800 - Math.min(80, pos * 2) - Math.min(20, code.length * 0.1);
+        } else if (customer.toUpperCase().includes(qPlain) || partName.toUpperCase().includes(qPlain)) {
+          score = 650;
+        } else if (qCompact.length >= 3 && compact.length >= 2) {
+          const lenDiff = Math.abs(compact.length - qCompact.length);
+          if (lenDiff <= Math.max(3, Math.ceil(qCompact.length * 0.5))) {
+            const dist = weightedDistance(qCompact, compact);
+            const maxLen = Math.max(qCompact.length, compact.length);
+            const sim = 1 - dist / maxLen;
+            if (sim >= 0.62) {
+              score = 500 + sim * 140;
+              fuzzy = true;
+            }
+          }
+        }
+      }
+
+      if (score > 0) {
+        hits.push({
+          code: (item.mold && item.mold.mold_id) || item.code,
+          customer: customer || "未填客戶",
+          zone: item.zone || "未填區域",
+          weight,
+          part_name: partName,
+          fuzzy,
+          score
+        });
+      }
+    }
+
+    hits.sort((a, b) => (b.score - a.score) || a.code.localeCompare(b.code, "en", { numeric: true }));
+    return hits.slice(0, maxItems);
+  }
+
   function matchCandidatesAgainstMaster(rawToken, masterIndex) {
     const normalized = normalizePartSymbols(rawToken).trim().replace(/^[-\.]+|[-\.]+$/g, "");
     if (!normalized) return [];
@@ -944,6 +1010,7 @@
     toCompactAlnum,
     buildMasterIndex,
     weightedDistance,
+    searchMasterSuggestions,
     isLikelyPartCode,
     matchCandidatesAgainstMaster,
     matchAgainstMaster,

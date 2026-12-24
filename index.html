@@ -48,9 +48,10 @@
         </button>
 
         <div class="row-flex" style="margin-top: 10px;">
-          <input type="text" id="checkinManualInput" class="grow" placeholder="或手動輸入模號（如 R5DNS0001A）" />
+          <input type="text" id="checkinManualInput" class="grow" autocomplete="off" placeholder="或手動輸入模號（如 R5DNS0001A）" />
           <button type="button" class="btn btn-outline btn-sm" onclick="addManualCheckinMold()">＋ 加入</button>
         </div>
+        <div id="checkinSuggestList" class="suggest-list" role="listbox" aria-label="候選料號清單"></div>
 
         <div id="scannedMoldsList" class="scanned-chip-list"></div>
         <input type="file" id="checkinPhotoInput" accept="image/*" capture="environment" />
@@ -160,9 +161,10 @@
         <div id="todoList"></div>
 
         <div class="row-flex" style="margin-top: 10px;">
-          <input type="text" id="manualCodeInput" class="grow" placeholder="手動輸入料號比對加入（如 R5DNS0001A）" />
+          <input type="text" id="manualCodeInput" class="grow" autocomplete="off" placeholder="手動輸入料號比對加入（如 R5DNS0001A）" />
           <button type="button" class="btn btn-outline btn-sm" onclick="manualTodoLookup()">比對加入</button>
         </div>
+        <div id="todoSuggestList" class="suggest-list" role="listbox" aria-label="候選料號清單"></div>
       </div>
     </section>
 
