@@ -755,12 +755,17 @@
       return;
     }
     el.innerHTML = state.scannedMolds.map((m, idx) => {
-      const defLabel = m.default_zone ? `維持原區（${m.default_zone}）` : "維持預設固定區";
+      const liveRec = state.molds.find((x) => x.mold_id_key === m.mold_id.toUpperCase());
+      const savedZone = (liveRec ? (liveRec.current_zone || liveRec.default_zone || "") : (m.default_zone || "")).trim();
+      const defLabel = savedZone ? `維持目前位置（${savedZone}）` : "維持預設固定區";
       const areaOptions = `<option value="">${escapeHtml(defLabel)}</option>` +
         state.zones.map((z) => `<option value="${escapeHtml(z)}"${m.zone_area === z ? " selected" : ""}>${escapeHtml(z)}</option>`).join("");
       const pillarOptions = `<option value="">柱號（選填）</option>` +
         PILLAR_OPTIONS.map((p) => `<option value="${p}"${m.zone_pillar === p ? " selected" : ""}>${p}</option>`).join("");
       const safeId = escapeHtml(m.mold_id).replace(/'/g, "\\'");
+      const savedZoneHtml = savedZone
+        ? `<span class="scanned-chip-saved-zone">${escapeHtml(savedZone)}</span>`
+        : `<span class="scanned-chip-saved-zone is-empty">未填區域</span>`;
       const photoHtml = m.photo_base64
         ? `
           <div class="scanned-chip-photo-row">
@@ -779,7 +784,7 @@
           <div class="scanned-chip-top">
             <div style="min-width:0; flex:1;">
               <div class="scanned-chip-code">${escapeHtml(m.mold_id)}</div>
-              <div class="scanned-chip-meta">${escapeHtml(m.client_name)}${m.default_zone ? " ｜ 原位置：" + escapeHtml(m.default_zone) : ""}</div>
+              <div class="scanned-chip-meta">${escapeHtml(m.client_name)} ｜ 目前存檔位置：${savedZoneHtml}</div>
             </div>
             <button type="button" class="btn btn-danger-outline btn-sm" onclick="removeScannedMold(${idx})">移除</button>
           </div>

@@ -716,6 +716,16 @@ textarea {
   margin-top: 2px;
 }
 
+.scanned-chip-saved-zone {
+  font-weight: 800;
+  color: #1d4ed8;
+}
+
+.scanned-chip-saved-zone.is-empty {
+  font-weight: 600;
+  color: #64748b;
+}
+
 .photo-preview-box {
   margin-top: 10px;
   display: none;

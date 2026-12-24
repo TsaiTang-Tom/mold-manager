@@ -1,4 +1,4 @@
-const CACHE_NAME = "mold-manager-v16";
+const CACHE_NAME = "mold-manager-v17";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
