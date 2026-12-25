@@ -325,6 +325,16 @@
         </div>
       </details>
 
+      <!-- 👑 管理者專屬：待找清單權限開關（寫入 Config 全廠同步） -->
+      <div id="adminTodoPolicyBox" class="admin-policy-box admin-only">
+        <div class="admin-policy-title">⚙️ 待找清單權限開關（全廠同步）</div>
+        <label class="toggle-row" for="cfgAllowUnverifiedTodo">
+          <span>允許一般人員未驗證也可手動打勾、刪除與清空</span>
+          <input type="checkbox" id="cfgAllowUnverifiedTodo" class="toggle-switch" onchange="toggleAllowUnverifiedTodo(this.checked)" />
+        </label>
+        <div id="cfgAllowUnverifiedHint" class="hint" style="margin-top:4px;"></div>
+      </div>
+
       <div id="authStatusBar" class="status-bar" style="margin-bottom: 10px;"></div>
 
       <button type="button" id="verifyCloudBtn" class="btn btn-primary btn-block" onclick="verifyAndConnectCloud()">

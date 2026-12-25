@@ -40,6 +40,7 @@
     pendingCheckIns: [],
     pendingMoldPhotos: [],
     todos: [],
+    allowUnverifiedTodoActions: false,
     currentOcrMatches: [],
     searchVisibleCount: PAGE_SIZE,
     viewerMasterVisibleCount: 80,
@@ -282,6 +283,9 @@
     // 僅在已通過密碼驗證（雲端登入）時才顯示手機快取的機密廠房配置圖
     state.zoneMapDataUrl = isCloudReady() ? (await MoldDB.getMeta("zone_map_data_url", "")) : "";
 
+    // 載入全廠待找清單未驗證操作權限開關（預設 false = 嚴格驗證模式）
+    state.allowUnverifiedTodoActions = !!(await MoldDB.getMeta("allow_unverified_todo_actions", false));
+
     // 同步本機與 IndexedDB 的登入鎖定狀態（取較嚴格者，防止重整或清單一欄位繞過）
     await hydrateAuthLockState();
   }
@@ -293,8 +297,20 @@
     renderScannedMolds();
     renderPendingQueue();
     renderZoneMap();
+    syncAllowUnverifiedPolicyUI();
     renderViewerMasterList();
     renderTodos();
+  }
+
+  function syncAllowUnverifiedPolicyUI() {
+    const chk = document.getElementById("cfgAllowUnverifiedTodo");
+    const hint = document.getElementById("cfgAllowUnverifiedHint");
+    if (chk) chk.checked = !!state.allowUnverifiedTodoActions;
+    if (hint) {
+      hint.textContent = state.allowUnverifiedTodoActions
+        ? "目前：開放手動模式（一般人員未掃 QR 亦可手動打勾、刪除與清空）"
+        : "目前：嚴格驗證模式（一般人員未掃 QR 不可手動打勾與刪除）";
+    }
   }
 
   function renderZoneMap() {
@@ -524,6 +540,7 @@
     document.getElementById("closeSettingsBtn").style.display = isInitial ? "none" : "inline-flex";
     const refreshBtn = document.getElementById("refreshCloudBtn");
     if (refreshBtn) refreshBtn.style.display = isCloudReady() ? "inline-flex" : "none";
+    syncAllowUnverifiedPolicyUI();
     hideBar("authStatusBar");
     updateAuthLockUI();
     const modal = document.getElementById("authModal");
@@ -645,8 +662,13 @@
         state.zones = data.zones;
         await MoldDB.setMeta("zones_list", state.zones);
       }
+      if (typeof data.allow_unverified_todo_actions === "boolean") {
+        state.allowUnverifiedTodoActions = data.allow_unverified_todo_actions;
+        await MoldDB.setMeta("allow_unverified_todo_actions", state.allowUnverifiedTodoActions);
+      }
 
       applyRoleUI();
+      syncAllowUnverifiedPolicyUI();
       closeSettingsModal();
       await syncMoldsFromCloud(true);
       syncZoneMapFromCloud();
@@ -700,6 +722,10 @@
       if (Array.isArray(data.zones) && data.zones.length > 0) {
         state.zones = data.zones;
         await MoldDB.setMeta("zones_list", state.zones);
+      }
+      if (typeof data.allow_unverified_todo_actions === "boolean") {
+        state.allowUnverifiedTodoActions = data.allow_unverified_todo_actions;
+        await MoldDB.setMeta("allow_unverified_todo_actions", state.allowUnverifiedTodoActions);
       }
 
       if (Array.isArray(data.molds) && data.molds.length > 0) {
@@ -2527,11 +2553,82 @@
     }
   };
 
+  window.toggleAllowUnverifiedTodo = async function (checked) {
+    if (!requireAdmin()) {
+      syncAllowUnverifiedPolicyUI();
+      return;
+    }
+    const nextVal = !!checked;
+    const prevVal = !!state.allowUnverifiedTodoActions;
+    const chk = document.getElementById("cfgAllowUnverifiedTodo");
+
+    state.allowUnverifiedTodoActions = nextVal;
+    await MoldDB.setMeta("allow_unverified_todo_actions", nextVal);
+    syncAllowUnverifiedPolicyUI();
+    renderTodos();
+    updateTopModeAndBadges();
+
+    if (isCloudReady() && navigator.onLine) {
+      if (chk) chk.disabled = true;
+      showBar("authStatusBar", "☁️ 正在同步全廠權限開關至 Google 試算表...", false);
+      try {
+        const cfg = getConfig();
+        const res = await fetch(cfg.gasUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "updateConfig",
+            passcode: cfg.passcode,
+            client_id: getClientId(),
+            allow_unverified_todo_actions: nextVal
+          })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || "雲端寫入開關失敗");
+        showBar(
+          "authStatusBar",
+          nextVal
+            ? "✅ 已同步全廠設定：開放一般人員未驗證也可手動打勾、刪除與清空。"
+            : "✅ 已同步全廠設定：恢復嚴格驗證模式（未掃 QR 不可手動打勾與刪除）。",
+          false
+        );
+      } catch (err) {
+        state.allowUnverifiedTodoActions = prevVal;
+        await MoldDB.setMeta("allow_unverified_todo_actions", prevVal);
+        syncAllowUnverifiedPolicyUI();
+        renderTodos();
+        updateTopModeAndBadges();
+        showBar("authStatusBar", "雲端同步開關失敗（請確認已更新新版 Code.gs）：" + (err.message || err), true);
+      } finally {
+        if (chk) chk.disabled = false;
+      }
+    } else {
+      showBar(
+        "authStatusBar",
+        nextVal
+          ? "✅ 本機已開啟：允許一般人員未驗證也可手動打勾、刪除與清空。"
+          : "✅ 本機已關閉：恢復嚴格驗證模式（未掃 QR 不可手動打勾與刪除）。",
+        false
+      );
+    }
+  };
+
+  window.toggleTodo = async function (id) {
+    if (!state.allowUnverifiedTodoActions) return;
+    const item = state.todos.find((t) => t.id === id);
+    if (!item || item.verified) return;
+    item.done = !item.done;
+    await MoldDB.putTodo(item);
+    state.todos = await MoldDB.getAllTodos();
+    renderTodos();
+    updateTopModeAndBadges();
+  };
+
   window.deleteTodo = async function (id, forceAdmin) {
     const item = state.todos.find((t) => t.id === id);
     if (!item) return;
 
-    if (!item.verified) {
+    if (!item.verified && !state.allowUnverifiedTodoActions) {
       if (!isAdmin() || !forceAdmin) {
         showBar("todoVerifyStatusBar", `🔒 「${item.code}」尚未通過 QR Code 驗證，無法刪除！請先掃描木模鋁牌驗證。`, true);
         return;
@@ -2549,6 +2646,18 @@
 
   window.clearTodos = async function () {
     if (state.todos.length === 0) return;
+
+    // 開關開啟時：一般人員也可直接確認清空全部待找項目
+    if (state.allowUnverifiedTodoActions) {
+      if (!confirm(`確定要清空全部 ${state.todos.length} 筆待找木模清單嗎？`)) return;
+      await MoldDB.clearTodos();
+      state.todos = [];
+      renderTodos();
+      updateTopModeAndBadges();
+      showBar("todoVerifyStatusBar", "✅ 已清空全部待找木模項目。", false);
+      return;
+    }
+
     const verifiedItems = state.todos.filter((t) => !!t.verified);
     const unverifiedCount = state.todos.length - verifiedItems.length;
 
@@ -2596,8 +2705,10 @@
       return;
     }
     const adminMode = isAdmin();
+    const allowManual = !!state.allowUnverifiedTodoActions;
     el.innerHTML = state.todos.map((t) => {
       const isVerified = !!t.verified;
+      const isChecked = isVerified || (allowManual && !!t.done);
       const thumbHtml = t.photo
         ? `<img class="todo-thumb" src="${escapeHtml(t.photo)}" alt="${escapeHtml(t.code)}" onclick="openLightbox('${escapeHtml(t.photo).replace(/'/g, "\\'")}', '${escapeHtml(t.code)}（${escapeHtml(t.zone)}）')" />`
         : "";
@@ -2607,7 +2718,13 @@
 
       const verifyBadgeHtml = isVerified
         ? `<span class="todo-badge-verified">✅ 已驗證${t.verified_time ? " " + escapeHtml(t.verified_time) : ""}</span>`
-        : `<span class="todo-badge-unverified">待掃 QR 驗證</span>`;
+        : (allowManual && t.done
+          ? `<span class="todo-badge-manual">已手動勾選</span>`
+          : `<span class="todo-badge-unverified">待掃 QR 驗證</span>`);
+
+      const checkboxHtml = (!isVerified && allowManual)
+        ? `<input type="checkbox" ${t.done ? "checked" : ""} onchange="toggleTodo('${safeTodoId}')" aria-label="手動勾選狀態" style="cursor:pointer;" />`
+        : `<input type="checkbox" ${isVerified ? "checked" : ""} disabled aria-label="QR 驗證狀態" />`;
 
       let actionsHtml = "";
       if (isVerified) {
@@ -2617,9 +2734,14 @@
           </div>
         `;
       } else {
-        const delBtnHtml = adminMode
-          ? `<button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteTodo('${safeTodoId}', true)">強制刪除</button>`
-          : `<button type="button" class="btn btn-sm btn-locked-del" disabled title="須先掃描 QR Code 驗證成功才可刪除">🔒 刪除</button>`;
+        let delBtnHtml = "";
+        if (allowManual) {
+          delBtnHtml = `<button type="button" class="btn btn-outline btn-sm" onclick="deleteTodo('${safeTodoId}')">刪除</button>`;
+        } else if (adminMode) {
+          delBtnHtml = `<button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteTodo('${safeTodoId}', true)">強制刪除</button>`;
+        } else {
+          delBtnHtml = `<button type="button" class="btn btn-sm btn-locked-del" disabled title="須先掃描 QR Code 驗證成功才可刪除">🔒 刪除</button>`;
+        }
         actionsHtml = `
           <div class="todo-actions">
             <button type="button" class="btn btn-primary btn-sm" onclick="openQrScanner('verify-one', '${safeTodoId}')">📷 驗證</button>
@@ -2629,9 +2751,9 @@
       }
 
       return `
-        <div class="todo-item ${isVerified ? "todo-done" : ""}" data-todo-id="${escapeHtml(t.id)}" data-verified="${isVerified ? "1" : "0"}">
+        <div class="todo-item ${isChecked ? "todo-done" : ""}" data-todo-id="${escapeHtml(t.id)}" data-verified="${isVerified ? "1" : "0"}">
           <div class="todo-left">
-            <input type="checkbox" ${isVerified ? "checked" : ""} disabled aria-label="QR 驗證狀態" />
+            ${checkboxHtml}
             <div style="min-width:0; flex:1;">
               <div class="todo-code">${escapeHtml(t.code)}</div>
               <div class="todo-meta">${escapeHtml(t.customer)}${weightPart} ｜ <b>${escapeHtml(t.zone)}</b> ｜ ${escapeHtml(t.time)}</div>
